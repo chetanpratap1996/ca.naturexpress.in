@@ -160,6 +160,38 @@ export async function POST(req: NextRequest) {
       payload: newDocket,
     });
 
+    // Also persist canonical NOTICE_RECORD so it immediately appears in Notice Docket & /api/data
+    const canonicalNotice = {
+      id: docketId,
+      entityId: client.id,
+      entityName: client.name,
+      groupId: "",
+      authority: metadata.department === "INCOME_TAX" ? "INCOME_TAX" : "GST_DEPT",
+      section: legalReply.noticeDefinition.sectionCode || metadata.noticeSectionKey,
+      dinNumber: metadata.dinOrRef,
+      demandAmount: metadata.demandAmountNumeric || 0,
+      issueDate: metadata.noticeDate,
+      statutoryDeadline: metadata.replyDeadline,
+      daysRemaining: metadata.daysRemaining,
+      status: "DRAFTING_RESPONSE",
+      riskLevel: metadata.demandAmountNumeric > 500000 ? "CRITICAL" : "HIGH",
+      assignedPartner: auth.userName || "Managing Partner",
+      summary: metadata.allegationSummary,
+      assessmentYear: metadata.assessmentYearOrPeriod,
+      issuingOfficer: metadata.issuingAuthority,
+      pan: client.pan,
+      gstin: client.gstin || undefined,
+    };
+
+    await upsertWorkspaceRecord({
+      firmId,
+      entityId: client.id,
+      recordType: "NOTICE_RECORD",
+      matchKey: "id",
+      matchValue: docketId,
+      payload: canonicalNotice,
+    });
+
     // 4. Save document record in PostgreSQL
     await pool.query(
       `INSERT INTO public.documents (
@@ -187,7 +219,7 @@ export async function POST(req: NextRequest) {
         priority: "CRITICAL",
         recipientRole: "PARTNER",
         recipientEntityId: client.id,
-        targetTab: "litigation",
+        targetTab: "notices",
         isRead: false,
         createdAt: new Date().toISOString(),
       },

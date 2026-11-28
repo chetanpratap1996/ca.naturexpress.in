@@ -106,3 +106,45 @@ CREATE INDEX IF NOT EXISTS idx_rate_cards_firm_cat
   ON public.client_rate_cards (firm_id, service_category);
 CREATE INDEX IF NOT EXISTS idx_dunning_logs_firm_entity
   ON public.dunning_logs (firm_id, entity_id, sent_at DESC);
+
+-- Tenant Isolation RLS Policies
+ALTER TABLE public.payment_allocations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.retainer_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.client_rate_cards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dunning_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoice_series ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS payment_allocations_firm_staff ON public.payment_allocations;
+CREATE POLICY payment_allocations_firm_staff ON public.payment_allocations FOR ALL
+  USING (EXISTS (
+    SELECT 1 FROM public.users u WHERE u.auth_user_id = auth.uid() AND u.is_active = true
+      AND u.firm_id = payment_allocations.firm_id AND u.role IN ('SUPER_ADMIN', 'PARTNER', 'PAID_CA_MANAGER', 'ARTICLE_TRAINEE')
+  ));
+
+DROP POLICY IF EXISTS retainer_schedules_firm_staff ON public.retainer_schedules;
+CREATE POLICY retainer_schedules_firm_staff ON public.retainer_schedules FOR ALL
+  USING (EXISTS (
+    SELECT 1 FROM public.users u WHERE u.auth_user_id = auth.uid() AND u.is_active = true
+      AND u.firm_id = retainer_schedules.firm_id AND u.role IN ('SUPER_ADMIN', 'PARTNER', 'PAID_CA_MANAGER', 'ARTICLE_TRAINEE')
+  ));
+
+DROP POLICY IF EXISTS client_rate_cards_firm_staff ON public.client_rate_cards;
+CREATE POLICY client_rate_cards_firm_staff ON public.client_rate_cards FOR ALL
+  USING (EXISTS (
+    SELECT 1 FROM public.users u WHERE u.auth_user_id = auth.uid() AND u.is_active = true
+      AND u.firm_id = client_rate_cards.firm_id AND u.role IN ('SUPER_ADMIN', 'PARTNER', 'PAID_CA_MANAGER', 'ARTICLE_TRAINEE')
+  ));
+
+DROP POLICY IF EXISTS dunning_logs_firm_staff ON public.dunning_logs;
+CREATE POLICY dunning_logs_firm_staff ON public.dunning_logs FOR ALL
+  USING (EXISTS (
+    SELECT 1 FROM public.users u WHERE u.auth_user_id = auth.uid() AND u.is_active = true
+      AND u.firm_id = dunning_logs.firm_id AND u.role IN ('SUPER_ADMIN', 'PARTNER', 'PAID_CA_MANAGER', 'ARTICLE_TRAINEE')
+  ));
+
+DROP POLICY IF EXISTS invoice_series_firm_staff ON public.invoice_series;
+CREATE POLICY invoice_series_firm_staff ON public.invoice_series FOR ALL
+  USING (EXISTS (
+    SELECT 1 FROM public.users u WHERE u.auth_user_id = auth.uid() AND u.is_active = true
+      AND u.firm_id = invoice_series.firm_id AND u.role IN ('SUPER_ADMIN', 'PARTNER', 'PAID_CA_MANAGER', 'ARTICLE_TRAINEE')
+  ));

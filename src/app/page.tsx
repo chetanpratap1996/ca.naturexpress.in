@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { TabSkeleton } from "@/components/shared/TabSkeleton";
+import { BrandedLaunchSplash } from "@/components/shared/BrandedLaunchSplash";
 
 // Core Instant App Shell
 import { TopNav } from "@/components/navigation/TopNav";
@@ -251,6 +252,7 @@ const DOMAIN_DEFAULT_TAB: Record<DomainId, string> = {
 export default function Home() {
   // Practice Desk runs in 100% live mode connected to Supabase
   const [isDemoSandbox, setIsDemoSandbox] = useState<boolean>(false);
+  const [activeNoticeForDraft, setActiveNoticeForDraft] = useState<any | null>(null);
 
   // Use persistent hook - receives sandbox flag
   const {
@@ -423,6 +425,7 @@ export default function Home() {
             setCurrentUser(existing);
             setIsDemoSandbox(false);
             setCurrentView("client-pwa");
+            setIsCheckingSession(false);
             return;
           }
         }
@@ -452,6 +455,9 @@ export default function Home() {
             setLoginInitialRole("client");
             setLoginInitialPhone(cleanPhone);
             setIsLoginModalOpen(true);
+          })
+          .finally(() => {
+            setIsCheckingSession(false);
           });
           return;
         }
@@ -479,26 +485,49 @@ export default function Home() {
         return;
       }
 
-      // CASE 3: Verify real server-side HttpOnly session cookie (/api/session)
-      fetch("/api/session", { credentials: "include" })
-        .then((res) => (res.ok ? res.json() : null))
+      // CASE 3: Optimistic local session hydration (<1ms) + background cookie verification with 3.5s hard timeout
+      if (existing && existing.id) {
+        setCurrentUser(existing);
+        setIsDemoSandbox(false);
+        if (existing.role === "CLIENT") setCurrentView("client-pwa");
+        else setCurrentView("partner");
+        setIsCheckingSession(false);
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+      fetch("/api/session", { credentials: "include", signal: controller.signal })
+        .then(async (res) => {
+          if (res.status === 401) return { unauthorized: true };
+          if (!res.ok) return null;
+          return res.json();
+        })
         .then((data) => {
+          if (data?.unauthorized) {
+            clearSession();
+            setCurrentUser(null);
+            return;
+          }
           if (data?.success && data?.user) {
             setActiveSession(data.user);
             setCurrentUser(data.user);
             setIsDemoSandbox(false);
             if (data.user.role === "CLIENT") setCurrentView("client-pwa");
             else setCurrentView("partner");
-          } else {
+          } else if (!existing) {
             clearSession();
             setCurrentUser(null);
           }
         })
         .catch(() => {
-          clearSession();
-          setCurrentUser(null);
+          if (!existing) {
+            clearSession();
+            setCurrentUser(null);
+          }
         })
         .finally(() => {
+          clearTimeout(timeoutId);
           setIsCheckingSession(false);
         });
     } catch (e) {
@@ -630,16 +659,9 @@ export default function Home() {
     setIsLoginModalOpen(true);
   };
 
-  // 0. Wait briefly while checking real server session cookie
+  // 0. Branded launch splash while checking uncached server session (never blocks >3.5s)
   if (isCheckingSession && !isLoginModalOpen) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 rounded-full border-4 border-slate-200 border-t-btred-logo animate-spin" />
-          <p className="text-xs font-bold text-slate-500">Verifying secure practice session…</p>
-        </div>
-      </div>
-    );
+    return <BrandedLaunchSplash />;
   }
 
   // 1. Explicit Login Modal View (Sign In or Switch Account)
@@ -749,7 +771,10 @@ export default function Home() {
               activeTab={activePartnerTab}
               onSelectDomain={handleSelectDomain}
               onSelectTab={(tabId) => handleTabChange(tabId)}
-              onOpenDirectory={() => handleTabChange("staff-master")}
+              onOpenDirectory={() => {
+                setClientMasterInitialTab("directory");
+                setIsClientMasterOpen(true);
+              }}
               isCollapsed={isSidebarCollapsed}
               urgentTaskCount={tasks.filter(t => t.status !== "FILED_AND_COMPLETED").length}
               activeNoticeCount={notices.length}
@@ -812,7 +837,7 @@ export default function Home() {
               )}
 
               {/* PRACTICE TEAM & TOOL MANAGEMENT (INTEGRATED INTO EXISTING VIEW) */}
-              {(activePartnerTab === "staff-master" || activePartnerTab === "directory") && (
+              {activePartnerTab === "staff-master" && (
                 <StaffManagementView
                   tasks={tasks}
                   onRefreshData={refreshData}
@@ -855,6 +880,7 @@ export default function Home() {
                   dscTokens={dscTokens}
                   onUpdateTask={updateTask}
                   onRefreshData={refreshData}
+                  onNavigateTab={handleTabChange}
                 />
               )}
 
@@ -1078,7 +1104,12 @@ export default function Home() {
               )}
 
               {activePartnerTab === "notice-drafter" && (
-                <NoticeReplyDrafter clients={clients} />
+                <NoticeReplyDrafter
+                  clients={clients}
+                  initialNotice={activeNoticeForDraft}
+                  onNoticeStatusUpdated={refreshData}
+                  onNavigateTab={handleTabChange}
+                />
               )}
 
               {activePartnerTab === "assessee-approval" && (
@@ -1100,6 +1131,10 @@ export default function Home() {
                   clients={clients}
                   onNoticeUpdated={refreshData}
                   onNavigateTab={handleTabChange}
+                  onDraftNoticeReply={(notice) => {
+                    setActiveNoticeForDraft(notice);
+                    handleTabChange("notice-drafter");
+                  }}
                 />
               )}
 

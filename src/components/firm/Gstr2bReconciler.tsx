@@ -232,6 +232,13 @@ export const Gstr2bReconciler: React.FC = () => {
     loadSavedWorkspace();
   }, [loadSavedWorkspace]);
 
+  // GST Portal OTP Connect Modal State (for live GSTR-2B / 2A fetch)
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [otpStep, setOtpStep] = useState<"USERNAME" | "OTP">("USERNAME");
+  const [gstPortalUsername, setGstPortalUsername] = useState("");
+  const [gstPortalOtp, setGstPortalOtp] = useState("");
+  const [isOtpBusy, setIsOtpBusy] = useState(false);
+
   // Execute Deterministic Reconciliation + Sec 17(5) Classification + Overrides
   const recoReport = useMemo(() => {
     const raw = RecoMatcher.reconcile({
@@ -433,6 +440,13 @@ export const Gstr2bReconciler: React.FC = () => {
         body: JSON.stringify({ action: "FETCH_2B", gstin: activeGstin, returnPeriod }),
       });
       if (!ok || !data?.success || !Array.isArray(data.invoices) || data.invoices.length === 0) {
+        if (data?.requiresOtp) {
+          setOtpStep("USERNAME");
+          setGstPortalOtp("");
+          setShowOtpModal(true);
+          toast.info("GST Portal OTP Required", "Authorize this GSTIN once via GST Portal OTP to pull live GSTR-2B.");
+          return;
+        }
         toast.warning(
           "GSTN 2B Pull Unavailable",
           data?.errors?.[0] || data?.error || "Portal GSP requires taxpayer OTP session or no B2B invoices found. Use JSON/Excel upload."
@@ -446,6 +460,63 @@ export const Gstr2bReconciler: React.FC = () => {
       toast.error("GSTN 2B Fetch Error", err?.message || "Failed to connect to GSTN GSP.");
     } finally {
       setIsFetchingPortal2b(false);
+    }
+  };
+
+  const handleRequestGstOtp = async () => {
+    if (!activeGstin || !gstPortalUsername.trim()) {
+      toast.warning("Username Required", "Enter the GST Portal username for this GSTIN.");
+      return;
+    }
+    setIsOtpBusy(true);
+    try {
+      const { ok, data } = await gstFetchJson<any>("/api/gst/sync-portal", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "CONNECT_OTP_REQUEST",
+          gstin: activeGstin,
+          gstUsername: gstPortalUsername.trim(),
+        }),
+      });
+      if (!ok || !data?.success) {
+        toast.error("OTP Request Failed", data?.error || "Could not trigger GST Portal OTP.");
+        return;
+      }
+      setOtpStep("OTP");
+      toast.success("OTP Sent", "Enter the 6-digit OTP sent to the taxpayer's GST-registered mobile/email.");
+    } catch (err: any) {
+      toast.error("OTP Error", err?.message || "Failed to request OTP.");
+    } finally {
+      setIsOtpBusy(false);
+    }
+  };
+
+  const handleVerifyGstOtp = async () => {
+    if (!activeGstin || !gstPortalOtp.trim()) {
+      toast.warning("OTP Required", "Enter the OTP received from GST Portal.");
+      return;
+    }
+    setIsOtpBusy(true);
+    try {
+      const { ok, data } = await gstFetchJson<any>("/api/gst/sync-portal", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "CONNECT_OTP_VERIFY",
+          gstin: activeGstin,
+          otp: gstPortalOtp.trim(),
+        }),
+      });
+      if (!ok || !data?.success) {
+        toast.error("OTP Verification Failed", data?.error || "Invalid or expired OTP.");
+        return;
+      }
+      setShowOtpModal(false);
+      toast.success("GST Portal Connected", "Session active. Pulling live GSTR-2B now...");
+      await handleFetch2bFromGstn();
+    } catch (err: any) {
+      toast.error("Verification Error", err?.message || "Failed to verify OTP.");
+    } finally {
+      setIsOtpBusy(false);
     }
   };
 
@@ -2466,6 +2537,93 @@ export const Gstr2bReconciler: React.FC = () => {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showOtpModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Connect GST Portal (1-Time OTP)</h3>
+                <p className="text-[11px] text-slate-500">
+                  Authorize <span className="font-mono font-bold text-slate-700">{activeGstin}</span> to pull live GSTR-2B/2A JSON (0 credits for OTP).
+                </p>
+              </div>
+              <button onClick={() => setShowOtpModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {otpStep === "USERNAME" ? (
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    GST Portal Username
+                  </label>
+                  <input
+                    type="text"
+                    value={gstPortalUsername}
+                    onChange={(e) => setGstPortalUsername(e.target.value)}
+                    placeholder="e.g. client_gst_username"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Prerequisite: Enable API Access under GST Portal → My Profile → Manage API Access.
+                  </p>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowOtpModal(false)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRequestGstOtp}
+                    disabled={isOtpBusy}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                  >
+                    {isOtpBusy ? "Sending OTP..." : "Send GST Portal OTP"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    6-Digit GST Portal OTP
+                  </label>
+                  <input
+                    type="text"
+                    value={gstPortalOtp}
+                    onChange={(e) => setGstPortalOtp(e.target.value)}
+                    placeholder="Enter OTP"
+                    className="w-full px-3 py-2 text-xs font-mono tracking-widest border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div className="flex justify-between items-center">
+                  <button
+                    type="button"
+                    onClick={() => setOtpStep("USERNAME")}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  >
+                    ← Change Username
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleVerifyGstOtp}
+                    disabled={isOtpBusy}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+                  >
+                    {isOtpBusy ? "Verifying..." : "Verify & Fetch GSTR-2B"}
+                  </button>
+                </div>
               </div>
             )}
           </div>

@@ -28,7 +28,7 @@ import {
   ChevronRight,
   CheckCircle
 } from "lucide-react";
-import { ClientEntity } from "@/lib/types";
+import { ClientEntity, NoticeRecord } from "@/lib/types";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 import { openWhatsAppPreset } from "@/lib/whatsapp";
 import { toast } from "@/components/shared/ToastNotification";
@@ -75,8 +75,8 @@ const STATUTORY_NOTICE_TEMPLATES: NoticeReplyTemplate[] = [
       "Supplier has discharged outward GST liability in subsequent GSTR-3B, hence no loss has been caused to the government exchequer."
     ],
     replyBodyDraft: `To,
-The Proper Officer / Superintendent of Central & State GST,
-Indore Range / Division, Madhya Pradesh.
+The Proper Officer / Jurisdictional GST Authority,
+[ISSUING_AUTHORITY].
 
 SUBJECT: Comprehensive Written Submissions in Response to Scrutiny Notice in Form GST ASMT-10 dated [NOTICE_DATE] for Tax Period [PERIOD]
 
@@ -262,9 +262,17 @@ Chartered Accountants`
 
 interface NoticeReplyDrafterProps {
   clients?: ClientEntity[];
+  initialNotice?: NoticeRecord | null;
+  onNoticeStatusUpdated?: () => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
-export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({ clients = [] }) => {
+export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({
+  clients = [],
+  initialNotice = null,
+  onNoticeStatusUpdated,
+  onNavigateTab,
+}) => {
   const [selectedNoticeType, setSelectedNoticeType] = useState<NoticeType>("GST_ASMT_10_MISMATCH");
   const [selectedClientId, setSelectedClientId] = useState<string>(clients[0]?.id || "");
   const [noticeDate, setNoticeDate] = useState("");
@@ -295,15 +303,42 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({ clients 
   const [hasCustomGeneratedDraft, setHasCustomGeneratedDraft] = useState(false);
 
   const { selectedClient: globalClient, isFirmWideView } = useClientContext();
+  const [linkedNoticeId, setLinkedNoticeId] = useState<string | null>(initialNotice?.id || null);
+
   React.useEffect(() => {
-    if (!globalClient || isFirmWideView) return;
+    if (!initialNotice) return;
+    setLinkedNoticeId(initialNotice.id);
+    if (initialNotice.entityId) setSelectedClientId(initialNotice.entityId);
+    if (initialNotice.dinNumber) setDinOrRef(initialNotice.dinNumber);
+    if (initialNotice.demandAmount !== undefined) {
+      setDemandAmount(`₹${Number(initialNotice.demandAmount).toLocaleString("en-IN")}`);
+    }
+    if (initialNotice.issueDate) setNoticeDate(initialNotice.issueDate);
+    if (initialNotice.statutoryDeadline) setReplyDeadline(initialNotice.statutoryDeadline);
+    if (typeof initialNotice.daysRemaining === "number") setDaysRemaining(initialNotice.daysRemaining);
+    if (initialNotice.assessmentYear) setPeriod(initialNotice.assessmentYear);
+    if (initialNotice.gstin) setCustomGstin(initialNotice.gstin);
+    const sec = String(initialNotice.section || "").toLowerCase();
+    if (sec.includes("148")) setSelectedNoticeType("ITD_148_REASSESSMENT");
+    else if (sec.includes("139(9)")) setSelectedNoticeType("ITD_139_9_DEFECTIVE");
+    else if (sec.includes("143")) setSelectedNoticeType("ITD_143_1_A_PRIMA_FACIE");
+    else if (sec.includes("drc-01c") || sec.includes("88c")) setSelectedNoticeType("GST_DRC_01C_LIABILITY");
+    else if (sec.includes("asmt") || sec.includes("drc") || initialNotice.authority === "GST_DEPT") {
+      setSelectedNoticeType("GST_ASMT_10_MISMATCH");
+    }
+    setHasCustomGeneratedDraft(false);
+  }, [initialNotice]);
+
+  React.useEffect(() => {
+    if (initialNotice || !globalClient || isFirmWideView) return;
     try {
       const raw = localStorage.getItem("bt_active_notice_draft");
       if (!raw) return;
       const d = JSON.parse(raw);
       if (d.entityId && d.entityId !== globalClient.id) return;
+      if (d.id) setLinkedNoticeId(d.id);
       if (d.dinNumber) setDinOrRef(d.dinNumber);
-      if (d.demandAmount !== undefined) setDemandAmount(`₹${Number(d.demandAmount).toLocaleString('en-IN')}`);
+      if (d.demandAmount !== undefined) setDemandAmount(`₹${Number(d.demandAmount).toLocaleString("en-IN")}`);
       if (d.issueDate) setNoticeDate(d.issueDate);
       if (d.statutoryDeadline) setReplyDeadline(d.statutoryDeadline);
       if (typeof d.daysRemaining === "number") setDaysRemaining(d.daysRemaining);
@@ -315,7 +350,7 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({ clients 
       else if (sec.includes("drc-01c")) setSelectedNoticeType("GST_DRC_01C_LIABILITY");
       else if (sec.includes("asmt") || sec.includes("drc")) setSelectedNoticeType("GST_ASMT_10_MISMATCH");
     } catch {}
-  }, [globalClient, isFirmWideView]);
+  }, [globalClient, isFirmWideView, initialNotice]);
   const selectedClient = (globalClient && !isFirmWideView)
     ? globalClient
     : (clients.find(c => c.id === selectedClientId) || clients[0] || null);
@@ -324,25 +359,28 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({ clients 
 
   // Active Assessee Info (Syncs with Universal Client Context)
   const activeClientName = (globalClient && !isFirmWideView)
-    ? (globalClient.tradeName || globalClient.name) : "";
+    ? (globalClient.tradeName || globalClient.name)
+    : (customClientName || selectedClient?.tradeName || selectedClient?.name || "");
 
   const activePan = (globalClient && !isFirmWideView)
-    ? globalClient.pan : "";
+    ? globalClient.pan
+    : (customPan || selectedClient?.pan || "");
 
   const activeGstin = (globalClient && !isFirmWideView)
-    ? (globalClient.gstin || globalClient.gstinRecords?.[0]?.gstin || "09AANCP9915B1Z4")
-    : (customGstin || selectedClient?.gstin || "09AANCP9915B1Z4");
+    ? (globalClient.gstin || globalClient.gstinRecords?.[0]?.gstin || "")
+    : (customGstin || selectedClient?.gstin || "");
 
   // Generate dynamic draft
   const defaultInterpolated = currentTemplate.replyBodyDraft
-    .replace(/\[CLIENT_NAME\]/g, activeClientName)
-    .replace(/\[CLIENT_PAN\]/g, activePan)
-    .replace(/\[CLIENT_GSTIN\]/g, activeGstin)
-    .replace(/\[NOTICE_DATE\]/g, noticeDate)
-    .replace(/\[DEMAND_AMOUNT\]/g, demandAmount)
-    .replace(/\[PERIOD\]/g, period)
-    .replace(/\[AY\]/g, "2025-26")
-    .replace(/\[NOTICE_REF\]/g, dinOrRef)
+    .replace(/\[CLIENT_NAME\]/g, activeClientName || "[CLIENT_NAME]")
+    .replace(/\[CLIENT_PAN\]/g, activePan || "[CLIENT_PAN]")
+    .replace(/\[CLIENT_GSTIN\]/g, activeGstin || "[CLIENT_GSTIN]")
+    .replace(/\[ISSUING_AUTHORITY\]/g, initialNotice?.issuingOfficer || "Jurisdictional Officer")
+    .replace(/\[NOTICE_DATE\]/g, noticeDate || "[NOTICE_DATE]")
+    .replace(/\[DEMAND_AMOUNT\]/g, demandAmount || "[DEMAND_AMOUNT]")
+    .replace(/\[PERIOD\]/g, period || "[PERIOD]")
+    .replace(/\[AY\]/g, initialNotice?.assessmentYear || "2026-27")
+    .replace(/\[NOTICE_REF\]/g, dinOrRef || "[NOTICE_REF]")
     .replace(/\[FIRM_NAME\]/g, DEFAULT_FIRM_BRANDING.firmName)
     .replace(/\[FIRM_FRN\]/g, DEFAULT_FIRM_BRANDING.frn);
 
@@ -379,7 +417,8 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({ clients 
   const loadPredictiveRisks = async () => {
     setIsLoadingRisks(true);
     try {
-      const res = await fetch("/api/litigation/predictive-risk");
+      const qs = selectedClient?.id ? `?entityId=${encodeURIComponent(selectedClient.id)}` : "";
+      const res = await fetch(`/api/litigation/predictive-risk${qs}`);
       const data = await res.json();
       if (res.ok && data.success) {
         setPredictiveRisks(data.risks || []);
@@ -388,6 +427,78 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({ clients 
       console.warn("Failed to load risks:", e);
     } finally {
       setIsLoadingRisks(false);
+    }
+  };
+
+  const handleSendForAssesseeSignoff = async () => {
+    if (!selectedClient) {
+      toast.error("Select Client", "Select a client entity before sending for SA 580 sign-off.");
+      return;
+    }
+    try {
+      let sha256Hash = "";
+      if (typeof window !== "undefined" && window.crypto?.subtle) {
+        const buf = await window.crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(customDraft || defaultInterpolated)
+        );
+        sha256Hash = Array.from(new Uint8Array(buf))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+      }
+      const approvalRecord = {
+        id: `SA580-NTC-${Date.now()}`,
+        documentTitle: `Notice Reply: ${currentTemplate.title}${dinOrRef ? ` (${dinOrRef})` : ""}`,
+        filingType: "ITR_COMPUTATION_139",
+        clientName: activeClientName || selectedClient.name,
+        clientPan: activePan || selectedClient.pan || "",
+        signatoryName: selectedClient.primaryContact?.name || "Authorized Signatory",
+        signatoryPhone: selectedClient.primaryContact?.phone || "",
+        signatoryIp: "Pending Client Sign-off",
+        timestamp: new Date().toISOString(),
+        status: "AWAITING_CLIENT_SIGN",
+        legalDeclarationText: `I confirm that the facts and annexures stated in the reply to ${dinOrRef || "the statutory notice"} are true and correct.`,
+        sha256Hash,
+      };
+      await fetch("/api/governance/records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          recordType: "ASSESSEE_APPROVAL",
+          entityId: selectedClient.id,
+          payload: approvalRecord,
+        }),
+      });
+      toast.success("Sent to Assessee Sign", "SA 580 sign-off request created with SHA-256 hash.");
+      if (onNavigateTab) onNavigateTab("assessee-approval");
+    } catch {
+      toast.error("Failed", "Could not create SA 580 sign-off request.");
+    }
+  };
+
+  const handleMarkPartnerReviewInDocket = async () => {
+    if (!linkedNoticeId) {
+      if (onNavigateTab) onNavigateTab("assessee-approval");
+      return;
+    }
+    try {
+      const res = await fetch("/api/notices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_STATUS",
+          noticeId: linkedNoticeId,
+          status: "PARTNER_REVIEW",
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success("Docket Updated", "Notice moved to Partner Review.");
+        if (onNoticeStatusUpdated) onNoticeStatusUpdated();
+      }
+    } catch {
+      toast.error("Update Failed", "Could not update notice status.");
     }
   };
 
@@ -491,22 +602,42 @@ In terms of Section 144B(6)(vii) / (viii) of the Income-tax Act, 1961 read with 
   return (
     <div className="space-y-6">
       {/* Enterprise-Grade Compact Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-slate-900 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                Supreme Court &amp; High Court Precedents &bull; Sec 148 &bull; ASMT-10
-              </span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 text-red-600" />
-              Statutory Tax Scrutiny Legal Reply Drafter
+      <div className="bg-white border border-slate-200 rounded-xl p-4 text-slate-900 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Scale className="w-5 h-5 text-red-600 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              Reply Drafter
             </h1>
+            {linkedNoticeId && (
+              <span className="text-[11px] font-mono bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
+                {dinOrRef || linkedNoticeId}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
             <UniversalClientSelector variant="compact" />
+            {linkedNoticeId && (
+              <button
+                type="button"
+                onClick={handleMarkPartnerReviewInDocket}
+                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-lg shadow-xs transition flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Ready for Review</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSendForAssesseeSignoff}
+              className="px-3 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold text-xs rounded-lg shadow-xs transition flex items-center gap-1.5"
+              title="Lock draft SHA-256 hash and send to Assessee Sign (SA 580)"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Send for Sign (SA 580)</span>
+            </button>
 
             <button
               onClick={() => setIsNoticeUploadOpen(true)}

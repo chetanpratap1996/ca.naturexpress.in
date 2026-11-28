@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
 import { getPostgresPool } from "@/lib/server/postgres";
-import { resolveFirmUuid } from "@/lib/server/pgHelpers";
+import { resolveFirmUuid, listWorkspaceRecords } from "@/lib/server/pgHelpers";
+import { Msme43BhClauseItem, NoticeRecord } from "@/lib/types";
 
 export interface PredictiveNoticeRisk {
   id: string;
@@ -24,98 +25,122 @@ export async function GET(req: NextRequest) {
   if (errorResponse) return errorResponse;
   try {
     const firmId = await resolveFirmUuid(auth);
+    const entityIdParam = req.nextUrl.searchParams.get("entityId");
     const pool = getPostgresPool();
-    const { rows } = await pool.query("SELECT * FROM public.client_entities WHERE firm_id = $1", [firmId]);
-    const clients = rows.map((e: any) => ({
-      id: e.id,
-      name: e.entity_name,
-      pan: e.pan,
-      gstin: e.gstin,
-      type: e.type,
-      turnoverCr: Number(e.turnover_cr || 0),
-    }));
+
+    const [{ rows }, msmeRecs, gstRecoRecs, aisRecoRecs, openNotices] = await Promise.all([
+      entityIdParam
+        ? pool.query("SELECT id, entity_name, pan, gstin, type FROM public.client_entities WHERE firm_id = $1 AND id = $2", [firmId, entityIdParam])
+        : pool.query("SELECT id, entity_name, pan, gstin, type FROM public.client_entities WHERE firm_id = $1", [firmId]),
+      listWorkspaceRecords<Msme43BhClauseItem>(firmId, "MSME_43BH_RECORD", entityIdParam),
+      listWorkspaceRecords<any>(firmId, "GSTR2B_RECONCILIATION", entityIdParam),
+      listWorkspaceRecords<any>(firmId, "AIS_RECONCILIATION", entityIdParam),
+      listWorkspaceRecords<NoticeRecord>(firmId, "NOTICE_RECORD", entityIdParam),
+    ]);
+
+    const clientMap = new Map<string, any>(rows.map((e: any) => [e.id, e]));
     const risks: PredictiveNoticeRisk[] = [];
 
-    // Analyze each client against statutory thresholds
-    clients.forEach((client) => {
-      // 1. GST Rule 88C (GSTR-1 vs 3B Liability Mismatch)
-      if (client.gstin) {
-        // Evaluate simulated or actual tax variance
-        const turnover = client.turnoverCr || 10;
-        if (turnover > 20) {
-          risks.push({
-            id: `RISK-88C-${client.id}`,
-            clientId: client.id,
-            clientName: client.name,
-            pan: client.pan,
-            gstin: client.gstin,
-            category: "GST_RULE_88C",
-            sectionCode: "Rule 88C / Form GST DRC-01B",
-            riskSeverity: "HIGH",
-            potentialExposureInr: 185000,
-            triggerCondition: "GSTR-1 liability declared in Table 4 exceeds GSTR-3B tax paid by ₹1,85,000 (>10% variance threshold).",
-            rootCauseAnalysis: "Late export sales entry in GSTR-1 with IGST payment not reflected in corresponding GSTR-3B due to cash ledger deficiency.",
-            preemptiveRemedy: "Deposit differential tax of ₹1,85,000 via Form DRC-03 or file rectification in upcoming GSTR-3B before portal automated DRC-01B issuance.",
-            actionRequiredByDays: 7
-          });
-        }
+    // 1. Real MSME Section 43B(h) disallowances recorded in Tax Audit / Peer Review workpapers
+    const msmeByEntity = new Map<string, { totalDisallowed: number; count: number }>();
+    for (const rec of msmeRecs) {
+      const item = rec.payload;
+      const eid = rec.entity_id || "";
+      if (!eid || !item?.disallowedUnder43Bh) continue;
+      const prev = msmeByEntity.get(eid) || { totalDisallowed: 0, count: 0 };
+      prev.totalDisallowed += Number(item.amount || 0);
+      prev.count += 1;
+      msmeByEntity.set(eid, prev);
+    }
+    for (const [eid, agg] of msmeByEntity.entries()) {
+      const c = clientMap.get(eid);
+      if (!c || agg.totalDisallowed <= 0) continue;
+      risks.push({
+        id: `RISK-MSME-${eid}`,
+        clientId: eid,
+        clientName: c.entity_name,
+        pan: c.pan,
+        category: "MSME_43B_H",
+        sectionCode: "Section 43B(h) Disallowance",
+        riskSeverity: agg.totalDisallowed > 500000 ? "CRITICAL" : "HIGH",
+        potentialExposureInr: Math.round(agg.totalDisallowed * 0.3),
+        triggerCondition: `${agg.count} overdue MSME invoice(s) totaling ₹${agg.totalDisallowed.toLocaleString("en-IN")} flagged under Sec 43B(h).`,
+        rootCauseAnalysis: "Invoices unpaid beyond 45-day MSMED Act limit.",
+        preemptiveRemedy: "Settle principal before year-end or disclose disallowance in Form 3CD Clause 22.",
+        actionRequiredByDays: 15,
+      });
+    }
 
-        // 2. GST Rule 88D (GSTR-2B vs 3B ITC Mismatch)
-        if (turnover > 15) {
-          risks.push({
-            id: `RISK-88D-${client.id}`,
-            clientId: client.id,
-            clientName: client.name,
-            pan: client.pan,
-            gstin: client.gstin,
-            category: "GST_RULE_88D",
-            sectionCode: "Rule 88D / Form GST DRC-01C",
-            riskSeverity: "CRITICAL",
-            potentialExposureInr: 342000,
-            triggerCondition: "Input Tax Credit availed in Table 4(A)(5) of GSTR-3B exceeds GSTR-2B by ₹3,42,000.",
-            rootCauseAnalysis: "Two major capital goods vendors (Prithvi Precision Tooling & Symphony Lubes) filed their GSTR-1 late after the 14th cutoff.",
-            preemptiveRemedy: "Prepare supplier tax payment certificate under Rule 37A and vendor reconciliations to defend against automated DRC-01C.",
-            actionRequiredByDays: 5
-          });
-        }
-      }
+    // 2. Real GSTR-2B vs 3B ITC variances saved in GST Suite
+    for (const rec of gstRecoRecs) {
+      const p = rec.payload;
+      const eid = rec.entity_id || p?.entityId;
+      const c = eid ? clientMap.get(eid) : null;
+      const variance = Number(p?.excessItcClaimed || p?.itcVarianceInr || 0);
+      if (!c || variance <= 0) continue;
+      risks.push({
+        id: `RISK-88D-${eid}-${rec.id}`,
+        clientId: eid,
+        clientName: c.entity_name,
+        pan: c.pan,
+        gstin: c.gstin || undefined,
+        category: "GST_RULE_88D",
+        sectionCode: "Rule 88D / Form GST DRC-01C",
+        riskSeverity: variance > 250000 ? "CRITICAL" : "HIGH",
+        potentialExposureInr: variance,
+        triggerCondition: `Recorded GSTR-3B vs 2B ITC variance of ₹${variance.toLocaleString("en-IN")}.`,
+        rootCauseAnalysis: "ITC claimed exceeds auto-drafted GSTR-2B in saved reconciliation.",
+        preemptiveRemedy: "Obtain supplier GSTR-1 confirmations or reverse excess ITC via DRC-03.",
+        actionRequiredByDays: 7,
+      });
+    }
 
-      // 3. Income Tax AIS / 26AS vs ITR Turnover Variance
-      if (client.turnoverCr && client.turnoverCr > 25) {
+    // 3. Real AIS / 26AS vs Books variances saved in Tax Audit / AIS Inspector
+    for (const rec of aisRecoRecs) {
+      const p = rec.payload;
+      const eid = rec.entity_id || p?.entityId;
+      const c = eid ? clientMap.get(eid) : null;
+      const variance = Number(p?.unreconciledAmountInr || p?.varianceInr || 0);
+      if (!c || variance <= 0) continue;
+      risks.push({
+        id: `RISK-AIS-${eid}-${rec.id}`,
+        clientId: eid,
+        clientName: c.entity_name,
+        pan: c.pan,
+        category: "ITD_143_1_AIS",
+        sectionCode: "Section 143(1)(a) / AIS Mismatch",
+        riskSeverity: variance > 500000 ? "CRITICAL" : "MEDIUM",
+        potentialExposureInr: variance,
+        triggerCondition: `Unreconciled AIS/26AS receipt variance of ₹${variance.toLocaleString("en-IN")}.`,
+        rootCauseAnalysis: "Reported SFT/TDS receipts differ from ITR schedule.",
+        preemptiveRemedy: "Submit AIS feedback or attach reconciliation note prior to processing.",
+        actionRequiredByDays: 14,
+      });
+    }
+
+    // 4. Urgent open notices approaching statutory limitation (<= 7 days)
+    for (const rec of openNotices) {
+      const n = rec.payload;
+      if (!n || n.status === "SUBMITTED" || n.status === "CLOSED") continue;
+      const daysLeft = Math.ceil((new Date(n.statutoryDeadline).getTime() - Date.now()) / 86400000);
+      if (daysLeft <= 7) {
         risks.push({
-          id: `RISK-AIS-${client.id}`,
-          clientId: client.id,
-          clientName: client.name,
-          pan: client.pan,
-          category: "ITD_143_1_AIS",
-          sectionCode: "Section 143(1)(a) Prima Facie Adjustment",
-          riskSeverity: "MEDIUM",
-          potentialExposureInr: 512000,
-          triggerCondition: "Gross receipts in AIS SFT-008 and 26AS Part A exceed Revenue from Operations in Schedule BP by ₹18,40,000.",
-          rootCauseAnalysis: "Client received security deposit advances and GST reimbursement accounted directly under balance sheet other liabilities.",
-          preemptiveRemedy: "Attach Itemized Note on Accounting Treatment and SFT reconciliation schedule in ITR filing workpapers.",
-          actionRequiredByDays: 15
+          id: `RISK-NTC-${n.id}`,
+          clientId: n.entityId,
+          clientName: n.entityName,
+          pan: n.pan || "",
+          gstin: n.gstin,
+          category: n.authority === "INCOME_TAX" ? "ITD_143_1_AIS" : "GST_RULE_88C",
+          sectionCode: n.section,
+          riskSeverity: "CRITICAL",
+          potentialExposureInr: Number(n.demandAmount || 0),
+          triggerCondition: `Active notice (${n.dinNumber}) due in ${Math.max(0, daysLeft)} day(s).`,
+          rootCauseAnalysis: n.summary,
+          preemptiveRemedy: "File response or log adjournment immediately.",
+          actionRequiredByDays: Math.max(0, daysLeft),
         });
       }
-
-      // 4. Section 43B(h) MSME Default Risk
-      if (client.type === "PVT_LTD") {
-        risks.push({
-          id: `RISK-MSME-${client.id}`,
-          clientId: client.id,
-          clientName: client.name,
-          pan: client.pan,
-          category: "MSME_43B_H",
-          sectionCode: "Section 43B(h) Disallowance",
-          riskSeverity: "HIGH",
-          potentialExposureInr: 280000,
-          triggerCondition: "3 MSME vendor invoices totaling ₹9,33,333 remain outstanding past the mandatory 45-day statutory limitation window.",
-          rootCauseAnalysis: "Delayed dispute resolution with packaging supplier resulted in payments withheld beyond 45 days without formal written agreement.",
-          preemptiveRemedy: "Settle principal MSME dues before 31st March 2027 to avoid permanent tax disallowance and interest compounding under Section 16 of MSMED Act.",
-          actionRequiredByDays: 12
-        });
-      }
-    });
+    }
 
     const totalExposure = risks.reduce((sum, r) => sum + r.potentialExposureInr, 0);
 
@@ -124,11 +149,11 @@ export async function GET(req: NextRequest) {
       totalRisksIdentified: risks.length,
       criticalRisks: risks.filter((r) => r.riskSeverity === "CRITICAL").length,
       totalTaxExposureInr: totalExposure,
-      risks
+      risks,
     });
   } catch (err: any) {
     return NextResponse.json(
-      { success: false, error: err.message || "Failed to compute predictive notice risks." },
+      { success: false, error: err.message || "Failed to compute notice risks." },
       { status: 500 }
     );
   }

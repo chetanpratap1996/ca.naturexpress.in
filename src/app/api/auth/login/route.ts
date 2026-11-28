@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   authenticateClientEntity,
   authenticateStaffUser,
-  checkRateLimit,
+  checkRateLimitDb,
 } from "@/lib/auth/enterpriseAuth";
 import { signSessionTokenAsync } from "@/lib/auth/serverAuth";
 import { AuthUser } from "@/lib/auth/session";
@@ -38,9 +38,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Rate Limiting Check (per identifier + IP so one user's typo never locks out an entire office Wi-Fi)
+    // 1. Rate Limiting Check (per identifier + IP, backed by PostgreSQL + memory)
     const rateKey = `${portalMode}:${identifier.toLowerCase()}:${ip}`;
-    const idRateCheck = checkRateLimit(rateKey);
+    const idRateCheck = await checkRateLimitDb(rateKey, identifier, ip);
     if (idRateCheck.isBlocked) {
       const waitSec = idRateCheck.retryAfterSec || 60;
       return NextResponse.json(

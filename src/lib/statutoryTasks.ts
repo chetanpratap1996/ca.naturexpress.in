@@ -402,29 +402,39 @@ export function generateStatutoryTasksForClient(
     Boolean(lastFiled.itrAy) && lastFiled.itrAy!.trim().toLowerCase() === cycle.auditAyLabel.toLowerCase();
 
   if (hasScope("INCOME_TAX")) {
-    if (isCorporate || (client.turnoverCr && client.turnoverCr >= 1)) {
+    const isPresumptive = Boolean((client as any).isPresumptive || (client as any).presumptiveScheme);
+    const estTax = (client as any).estimatedTaxLiabilityInr;
+    const sec208Exempt = typeof estTax === "number" && estTax <= 10000;
+
+    if (!sec208Exempt && (isCorporate || (client.turnoverCr && client.turnoverCr >= 1))) {
+      const advTitle = isPresumptive
+        ? "Advance Tax Final (100% — Sec 44AD/44ADA)"
+        : cycle.nextAdv.label;
+      const advDue = isPresumptive
+        ? formatIsoDate(cycle.fyStartYear + 1, 2, 15)
+        : cycle.nextAdv.due;
       tasks.push({
-        id: `TSK-${cycle.nextAdv.code}-${cycle.fyStartYear}-${cleanId}`,
+        id: `TSK-${isPresumptive ? "ADV4" : cycle.nextAdv.code}-${cycle.fyStartYear}-${cleanId}`,
         entityId,
         entityName,
         groupId,
         category: "INCOME_TAX",
-        title: cycle.nextAdv.label,
+        title: advTitle,
         period: cycle.fyLabel,
-        dueDate: cycle.nextAdv.due,
-        status: "IN_PREPARATION",
+        dueDate: advDue,
+        status: isFreshlyIncorporated ? "DOCUMENTS_AWAITED" : "IN_PREPARATION",
         assignedTo: article,
         reviewedBy: partner,
         priority: "HIGH",
         penaltyRisk: 0,
         accruingDailyPenalty: 0,
         missingDocumentsCount: 1,
-        missingDocumentsList: ["Provisional Profit & Loss / Trial Balance"],
+        missingDocumentsList: ["Provisional Profit & Loss / Trial Balance (Verify Sec 208 > ₹10,000 liability)"],
         chaseCount: 0,
         pan,
         taxPayableAmount: 0,
         clientApprovalStatus: "PENDING",
-        penaltyNote: "Sec 234C 1% simple interest per month on deferment of advance tax",
+        penaltyNote: "Sec 208/211: Applicable only if estimated tax > ₹10,000; Sec 234C 1%/month on shortfall",
       });
     } else if (!itrAlreadyFiled && !isFreshlyIncorporated) {
       tasks.push({

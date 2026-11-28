@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useMemo, useRef } from "react";
 import { formatCurrencyINR, formatDate } from "@/lib/utils";
@@ -14,7 +14,12 @@ import { InsightNoticeForecaster, ScrutinyForecastResult, AisPortalFeedbackPaylo
 import { useClientContext } from "@/lib/context/ClientContext";
 import { UniversalClientSelector } from "@/components/shared/UniversalClientSelector";
 import { ClientGateEmptyState } from "@/components/shared/ClientGateEmptyState";
-import { writeClientTaxBridge } from "@/lib/taxAudit/clientTaxBridge";
+import {
+  ClientTaxBridgePayload,
+  readClientTaxBridge,
+  syncClientTaxBridgeFromServer,
+  writeClientTaxBridge,
+} from "@/lib/taxAudit/clientTaxBridge";
 
 import { 
   FileSearch, 
@@ -92,231 +97,6 @@ export interface ClientAisProfile {
   annualTurnoverInr?: number;
 }
 
-const CLIENT_AIS_PROFILES: Record<string, ClientAisProfile> = {
-  // Profile 1: Chetan Pratap Singh (Director - Pratwi Solutions)
-  "ddd33056-b6dc-46ca-b145-cd111045aff7": {
-    entityId: "ddd33056-b6dc-46ca-b145-cd111045aff7",
-    taxpayerName: "Chetan Pratap Singh (Director - Pratwi Solutions)",
-    taxpayerType: "INDIVIDUAL",
-    pan: "AANCP9915B",
-    primaryPhone: "918077170715",
-    assessmentYear: "AY 2026-27",
-    financialYear: "FY 2025-26",
-    annualTurnoverInr: 14500000,
-    booksLedgers: [
-      {
-        id: "bk-1",
-        category: "BUSINESS_PROFESSION",
-        ledgerName: "Tata Consultancy Services Ltd",
-        financialYear: "FY 2025-26",
-        grossAmountInr: 850000,
-        tdsOrTcsInr: 85000,
-        sectionCode: "194J"
-      },
-      {
-        id: "bk-2",
-        category: "OTHER_SOURCES",
-        ledgerName: "State Bank of India Interest",
-        financialYear: "FY 2025-26",
-        grossAmountInr: 76200,
-        tdsOrTcsInr: 7620,
-        sectionCode: "194A"
-      },
-      {
-        id: "bk-3",
-        category: "TDS_TCS_CREDIT",
-        ledgerName: "ICICI Bank Foreign Outward TCS",
-        financialYear: "FY 2025-26",
-        grossAmountInr: 620000,
-        tdsOrTcsInr: 31000,
-        sectionCode: "206C(1G)"
-      }
-    ],
-    records: [
-      {
-        id: "ais-1",
-        sourceType: "SFT_HIGH_VALUE",
-        partCategory: "PART_B2_SFT",
-        reportingEntity: "HDFC Bank Limited (Palasia Branch)",
-        description: "Cash deposits in current/savings account aggregating to ₹10 Lakh or more (SFT-004)",
-        pan: "ABFPS1234E",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 1450000,
-        taxDeducted: 0,
-        informationCode: "SFT-004",
-        rule114eThreshold: "Rule 114E: Cash deposit in savings a/c ≥ ₹10,00,000",
-        itrStatus: "UNREPORTED_INCOME_RISK",
-        targetItrSchedule: "Schedule BP / Cash Book",
-        recommendation: "High Scrutiny Alert: Verify if cash deposits match cash sales vouchers or capital introduction in books to prevent Section 68 unexplained cash credits."
-      },
-      {
-        id: "ais-2",
-        sourceType: "TDS_26AS",
-        partCategory: "PART_B1_TDS",
-        reportingEntity: "Tata Consultancy Services Ltd",
-        description: "TDS on Professional/Technical Fees under Section 194J @ 10%",
-        pan: "ABFPS1234E",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 850000,
-        taxDeducted: 85000,
-        informationCode: "SEC_194J",
-        itrStatus: "MATCHED_IN_ITR",
-        targetItrSchedule: "Schedule TDS-2",
-        recommendation: "Gross receipts of ₹8,50,000 and TDS credit of ₹85,000 verified against 26AS. Ready to claim in Schedule TDS-2."
-      },
-      {
-        id: "ais-3",
-        sourceType: "DIVIDEND",
-        partCategory: "PART_B5_OTHER",
-        reportingEntity: "ITC Limited (Registrar & Transfer Agent)",
-        description: "Dividend distributed by domestic company under Section 194",
-        pan: "ABFPS1234E",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 48500,
-        taxDeducted: 4850,
-        informationCode: "SEC_194",
-        itrStatus: "DISCREPANCY_FLAG",
-        targetItrSchedule: "Schedule OS (Income from Other Sources)",
-        recommendation: "Client omitted dividend in draft computation. Auto-route ₹48,500 to Schedule OS and claim ₹4,850 TDS credit to avoid Section 143(1)(a) defect."
-      },
-      {
-        id: "ais-4",
-        sourceType: "SECURITIES_TRADING",
-        partCategory: "PART_B2_SFT",
-        reportingEntity: "Zerodha Broking Limited",
-        description: "Sale of listed equity shares / units of equity-oriented mutual funds (SFT-017)",
-        pan: "ABFPS1234E",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 2240000,
-        taxDeducted: 0,
-        informationCode: "SFT-017",
-        rule114eThreshold: "Rule 114E: Annual securities trading turnover ≥ ₹10,00,000",
-        itrStatus: "UNREPORTED_INCOME_RISK",
-        targetItrSchedule: "Schedule CG (Capital Gains u/s 111A/112A)",
-        recommendation: "Trading turnover reported on AIS is ₹22.4L. Obtain P&L statement from Zerodha to compute STCG u/s 111A and LTCG u/s 112A above ₹1.25L exemption."
-      },
-      {
-        id: "ais-5",
-        sourceType: "INTEREST_SAVINGS_FD",
-        partCategory: "PART_B1_TDS",
-        reportingEntity: "State Bank of India (Indore Main Branch)",
-        description: "Interest from Term Deposits (FD) & Savings Bank Account u/s 194A",
-        pan: "ABFPS1234E",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 76200,
-        taxDeducted: 7620,
-        informationCode: "SEC_194A",
-        itrStatus: "MATCHED_IN_ITR",
-        targetItrSchedule: "Schedule OS & 80TTA",
-        recommendation: "Reported in Schedule OS. Deduct ₹10,000 exemption under Section 80TTA if filing under Old Tax Regime."
-      },
-      {
-        id: "ais-6",
-        sourceType: "FOREIGN_REMITTANCE",
-        partCategory: "PART_B5_OTHER",
-        reportingEntity: "ICICI Bank Forex Services",
-        description: "Outward remittance under Liberalised Remittance Scheme (LRS) / TCS u/s 206C(1G)",
-        pan: "ABFPS1234E",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 620000,
-        taxDeducted: 31000,
-        informationCode: "TCS_206C_1G",
-        rule114eThreshold: "RBI LRS Foreign Outward Remittance",
-        itrStatus: "MATCHED_IN_ITR",
-        targetItrSchedule: "Schedule TCS (Prepaid Tax Refund)",
-        recommendation: "Foreign education / travel remittance. Claim ₹31,000 TCS credit in Schedule TCS."
-      }
-    ]
-  },
-
-  // Profile 2: Pratwi Solutions Private Limited (Corporate)
-  "CLI-PRATWI-01": {
-    entityId: "CLI-PRATWI-01",
-    taxpayerName: "Pratwi Solutions Private Limited",
-    taxpayerType: "COMPANY",
-    pan: "AANCP9915B",
-    primaryPhone: "919820044101",
-    assessmentYear: "AY 2026-27",
-    financialYear: "FY 2025-26",
-    annualTurnoverInr: 125000000, // > 10 Cr for Sec 194Q
-    booksLedgers: [
-      {
-        id: "bk-p1",
-        category: "BUSINESS_PROFESSION",
-        ledgerName: "Infosys Limited Consulting",
-        financialYear: "FY 2025-26",
-        grossAmountInr: 4250000,
-        tdsOrTcsInr: 425000,
-        sectionCode: "194J"
-      },
-      {
-        id: "bk-p2",
-        category: "BUSINESS_PROFESSION",
-        ledgerName: "Dell India Hardware Purchase",
-        financialYear: "FY 2025-26",
-        grossAmountInr: 3600000,
-        tdsOrTcsInr: 3600,
-        sectionCode: "194Q"
-      }
-    ],
-    records: [
-      {
-        id: "ais-p1",
-        sourceType: "TDS_26AS",
-        partCategory: "PART_B1_TDS",
-        reportingEntity: "Infosys Limited (Vendor Payouts)",
-        description: "TDS on Fees for Professional/Technical Services u/s 194J @ 10%",
-        pan: "AANCP9915B",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 4250000,
-        taxDeducted: 425000,
-        informationCode: "SEC_194J",
-        itrStatus: "MATCHED_IN_ITR",
-        targetItrSchedule: "Schedule TDS-2 (Corporate)",
-        recommendation: "Turnover ₹42.5L matches P&L consulting revenue. ₹4.25L prepaid tax credit available for Corporate tax offset."
-      },
-      {
-        id: "ais-p2",
-        sourceType: "TDS_26AS",
-        partCategory: "PART_B1_TDS",
-        reportingEntity: "Dell India Private Limited",
-        description: "TDS on Purchase of Goods under Section 194Q @ 0.1%",
-        pan: "AANCP9915B",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 3600000,
-        taxDeducted: 3600,
-        informationCode: "SEC_194Q",
-        itrStatus: "MATCHED_IN_ITR",
-        targetItrSchedule: "Schedule TDS-3",
-        recommendation: "Hardware purchases above ₹50L aggregate threshold. Verified with Form 3CD Clause 34(a)."
-      },
-      {
-        id: "ais-p3",
-        sourceType: "INTEREST_SAVINGS_FD",
-        partCategory: "PART_B1_TDS",
-        reportingEntity: "HDFC Bank Ltd (Treasury Operations)",
-        description: "Interest on Corporate Auto-Sweep Fixed Deposits u/s 194A",
-        pan: "AANCP9915B",
-        financialYear: "FY 2025-26",
-        assessmentYear: "AY 2026-27",
-        reportedAmount: 185000,
-        taxDeducted: 18500,
-        informationCode: "SEC_194A",
-        itrStatus: "DISCREPANCY_FLAG",
-        targetItrSchedule: "Schedule OS (Corporate Other Income)",
-        recommendation: "Bank sweep interest not credited to P&L other income in draft audit computation. Auto-route ₹1,85,000 to Schedule OS."
-      }
-    ]
-  }
-};
 
 interface Ais26asAnalyzerProps {
   clients?: ClientEntity[];
@@ -344,6 +124,20 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
     if (selectedClient && !isFirmWideView) return selectedClient;
     return activeClients.find(c => c.id === selectedEntityId) || null;
   }, [selectedClient, isFirmWideView, activeClients, selectedEntityId]);
+
+  React.useEffect(() => {
+    if (!currentEntity?.id) {
+      setCustomAisRecords(null);
+      return;
+    }
+    const local = readClientTaxBridge(currentEntity.id, selectedAy);
+    setCustomAisRecords(Array.isArray(local.aisRecords) ? local.aisRecords : null);
+    syncClientTaxBridgeFromServer(currentEntity.id, selectedAy).then((b) => {
+      if (Array.isArray(b.aisRecords)) {
+        setCustomAisRecords(b.aisRecords);
+      }
+    });
+  }, [currentEntity?.id, selectedAy]);
 
   // Client Profile (strictly real entity + uploaded/saved AIS records, zero dummy fallback)
   const activeProfile = useMemo<ClientAisProfile>(() => {
@@ -377,7 +171,17 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
           const tdsSum = res.records.reduce((s, r) => s + (r.taxDeducted || 0), 0);
           const divIntSum = res.records.filter(r => r.sourceType === "DIVIDEND" || r.sourceType === "INTEREST_SAVINGS_FD").reduce((s, r) => s + (r.reportedAmount || 0), 0);
           const unrepSum = res.records.filter(r => r.itrStatus === "UNREPORTED_INCOME_RISK" || r.itrStatus === "DISCREPANCY_FLAG").reduce((s, r) => s + (r.reportedAmount || 0), 0);
-          writeClientTaxBridge(currentEntity.id, selectedAy, { aisSyncedAt: new Date().toISOString(), aisTdsTotal: tdsSum, aisDividendAndInterest: divIntSum, aisUnreportedRiskTotal: unrepSum });
+          const stcgSum = res.records.filter(r => r.sourceType === "SECURITIES_TRADING" && /stcg|111a|short/i.test(r.description || "")).reduce((s, r) => s + (r.reportedAmount || 0), 0);
+          const ltcgSum = res.records.filter(r => r.sourceType === "SECURITIES_TRADING" && /ltcg|112a|long/i.test(r.description || "")).reduce((s, r) => s + (r.reportedAmount || 0), 0);
+          writeClientTaxBridge(currentEntity.id, selectedAy, {
+            aisSyncedAt: new Date().toISOString(),
+            aisTdsTotal: tdsSum,
+            aisDividendAndInterest: divIntSum,
+            aisUnreportedRiskTotal: unrepSum,
+            aisStcg111A: stcgSum,
+            aisLtcg112A: ltcgSum,
+            aisRecords: res.records,
+          });
         }
         playSuccessChime();
         toast.success("AIS Ingested", `Loaded ${res.totalRecords} records (SFT: ${res.sftCount}, TDS: ${res.tdsCount})`);
@@ -748,8 +552,8 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] tracking-wider">
                     <th className="p-3.5">Code &amp; Source</th>
                     <th className="p-3.5">Reporting Entity</th>
-                    <th className="p-3.5 text-right">AIS Reported (₹)</th>
-                    <th className="p-3.5 text-right">Books / ITR (₹)</th>
+                    <th className="p-3.5 text-right">AIS Reported (â‚¹)</th>
+                    <th className="p-3.5 text-right">Books / ITR (â‚¹)</th>
                     <th className="p-3.5 text-center">Status</th>
                     <th className="p-3.5">Statutory Audit Finding</th>
                     <th className="p-3.5 text-right">Target ITR Schedule</th>
@@ -767,7 +571,7 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
                         <strong className="text-slate-800 font-bold block">{item.reportingEntity}</strong>
                         {item.aisTaxDeducted > 0 && (
                           <span className="text-[10px] text-blue-600 font-medium font-mono">
-                            TDS: ₹{item.aisTaxDeducted.toLocaleString('en-IN')}
+                            TDS: â‚¹{item.aisTaxDeducted.toLocaleString('en-IN')}
                           </span>
                         )}
                       </td>
@@ -835,7 +639,7 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
                   Rule 114E High-Value SFT Surveillance &amp; Section 68/69 Threat Detector
                 </h3>
                 <p className="text-xs text-slate-600 leading-relaxed max-w-4xl">
-                  Banks, registrars, and AMCs report transactions exceeding statutory thresholds directly to the CBDT. Unsubstantiated cash credits trigger special tax additions @ 78% under Section 115BBE, while cash receipts over ₹2,00,000 attract 100% penalty under Section 271DA.
+                  Banks, registrars, and AMCs report transactions exceeding statutory thresholds directly to the CBDT. Unsubstantiated cash credits trigger special tax additions @ 78% under Section 115BBE, while cash receipts over â‚¹2,00,000 attract 100% penalty under Section 271DA.
                 </p>
               </div>
             </div>
@@ -923,7 +727,7 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
                   </div>
                   <div>
                     <h4 className="font-bold text-slate-900 text-sm">Section 194Q Statutory Dominance Check</h4>
-                    <span className="text-[11px] text-slate-500">Turnover &gt; ₹10 Crore r/w Proviso to Section 206C(1H)</span>
+                    <span className="text-[11px] text-slate-500">Turnover &gt; â‚¹10 Crore r/w Proviso to Section 206C(1H)</span>
                   </div>
                 </div>
 
@@ -943,7 +747,7 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
                 <div className="bg-white p-3 rounded-xl border border-slate-200/80">
                   <span className="text-[10px] text-slate-400 font-bold uppercase block">Buyer TDS u/s 194Q</span>
-                  <strong className="text-slate-800">Rate: 0.1% on purchase &gt; ₹50 Lakhs</strong>
+                  <strong className="text-slate-800">Rate: 0.1% on purchase &gt; â‚¹50 Lakhs</strong>
                   <span className="text-[10px] text-slate-500 block mt-0.5">Has precedence over seller TCS.</span>
                 </div>
                 <div className="bg-white p-3 rounded-xl border border-slate-200/80">
@@ -1030,7 +834,7 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
               <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 space-y-1">
                 <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">Sec 148 Reassessment Risk</span>
                 <span className="text-xl font-black text-amber-950 font-mono block">
-                  {noticeForecast.sec148_ReopeningRisk ? "HIGH (>= ₹50L)" : "LOW (< ₹50L)"}
+                  {noticeForecast.sec148_ReopeningRisk ? "HIGH (>= â‚¹50L)" : "LOW (< â‚¹50L)"}
                 </span>
                 <span className="text-[11px] text-amber-800 font-medium">Escaped Income: {formatCurrencyINR(noticeForecast.sec148_EscapedIncomeEstimateInr)}</span>
               </div>
@@ -1115,7 +919,7 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
                 <div className="flex items-center gap-1.5 font-bold text-slate-800">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> 100% Deterministic Rule 114E SFT Parser
                 </div>
-                <p>Categorizes SFT-001 (Cash &ge; ₹10L), SFT-004 (Time deposits), SFT-017 (Securities), and Sec 194J/194A TDS credits without external API calls.</p>
+                <p>Categorizes SFT-001 (Cash &ge; â‚¹10L), SFT-004 (Time deposits), SFT-017 (Securities), and Sec 194J/194A TDS credits without external API calls.</p>
               </div>
             </div>
 

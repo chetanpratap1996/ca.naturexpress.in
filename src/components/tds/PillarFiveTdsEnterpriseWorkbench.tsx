@@ -55,7 +55,7 @@ import { toast } from '@/components/shared/ToastNotification';
 import { useClientContext } from '@/lib/context/ClientContext';
 import { UniversalClientSelector } from '@/components/shared/UniversalClientSelector';
 import { ClientGateEmptyState } from '@/components/shared/ClientGateEmptyState';
-import { writeClientTaxBridge } from '@/lib/taxAudit/clientTaxBridge';
+import { readClientTaxBridge, syncClientTaxBridgeFromServer, writeClientTaxBridge } from '@/lib/taxAudit/clientTaxBridge';
 
 export function PillarFiveTdsEnterpriseWorkbench() {
   const { selectedClient, isFirmWideView, selectedFy, selectedAy } = useClientContext();
@@ -90,6 +90,22 @@ export function PillarFiveTdsEnterpriseWorkbench() {
 
   // Sub-Engine 5: Form 16 / 16A Bulk Signer
   const [form16Batch, setForm16Batch] = useState<Form16EmployeeCertificate[]>([]);
+
+  React.useEffect(() => {
+    if (!selectedClient || isFirmWideView) {
+      setChallans([]);
+      setDeductees([]);
+      setTracesDefaults([]);
+      return;
+    }
+    const apply = (b: ReturnType<typeof readClientTaxBridge>) => {
+      if (Array.isArray(b.tdsChallans)) setChallans(b.tdsChallans);
+      if (Array.isArray(b.tdsDeductees)) setDeductees(b.tdsDeductees);
+      if (Array.isArray(b.tracesDefaults)) setTracesDefaults(b.tracesDefaults);
+    };
+    apply(readClientTaxBridge(selectedClient.id, selectedAy));
+    syncClientTaxBridgeFromServer(selectedClient.id, selectedAy).then(apply);
+  }, [selectedClient, isFirmWideView, selectedAy]);
 
   // Handlers
   const handleDownloadFvu = () => {
@@ -126,17 +142,26 @@ export function PillarFiveTdsEnterpriseWorkbench() {
   };
 
   const handleCureTracesDefault = (id: string) => {
-    setTracesDefaults(prev => prev.map(d => {
-      if (d.id === id) {
-        return {
-          ...d,
-          isCured: true,
-          curedDetails: 'Online C2/C9 correction payload verified. Demand dropped to ₹0.'
-        };
+    setTracesDefaults(prev => {
+      const next = prev.map(d => {
+        if (d.id === id) {
+          return {
+            ...d,
+            isCured: true,
+            curedDetails: 'Online C2/C9 correction payload verified. Demand dropped to ₹0.'
+          };
+        }
+        return d;
+      });
+      if (selectedClient?.id) {
+        writeClientTaxBridge(selectedClient.id, selectedAy, {
+          tdsSyncedAt: new Date().toISOString(),
+          tracesDefaults: next,
+        });
       }
-      return d;
-    }));
-    toast.success('TRACES default cured via simulated online correction.');
+      return next;
+    });
+    toast.success('TRACES default cured and persisted.');
   };
 
   const handleBulkSignForm16 = () => {

@@ -83,6 +83,41 @@ export function clearRateLimit(key: string): void {
 }
 
 /**
+ * Distributed brute-force check backed by PostgreSQL auth_audit_log
+ * so rate limiting holds across serverless instances and cold starts.
+ */
+export async function checkRateLimitDb(
+  key: string,
+  identifier: string,
+  ipAddress: string
+): Promise<{ isBlocked: boolean; retryAfterSec?: number }> {
+  const local = checkRateLimit(key);
+  if (local.isBlocked) return local;
+
+  try {
+    const pool = getPostgresPool();
+    const { rows } = await pool.query(
+      `SELECT COUNT(*)::int AS fail_count, MAX(created_at) AS last_fail
+       FROM public.auth_audit_log
+       WHERE LOWER(identifier) = LOWER($1)
+         AND ip_address = $2::inet
+         AND status LIKE 'FAILED_%'
+         AND created_at > now() - interval '5 minutes'`,
+      [identifier, ipAddress]
+    );
+    const count = Number(rows[0]?.fail_count || 0);
+    if (count >= 5 && rows[0]?.last_fail) {
+      const elapsedSec = Math.floor((Date.now() - new Date(rows[0].last_fail).getTime()) / 1000);
+      const retryAfterSec = Math.max(10, 300 - elapsedSec);
+      return { isBlocked: true, retryAfterSec };
+    }
+  } catch {
+    // Fall back to in-memory check if DB/audit table is temporarily unreachable
+  }
+  return { isBlocked: false };
+}
+
+/**
  * Enterprise Client Authentication
  * Authenticates client strictly against PostgreSQL client_entities (Phone/PAN/Email + hashed PIN).
  */

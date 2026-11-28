@@ -1,0 +1,12 @@
+{
+  "tallyHost": "http://127.0.0.1:9000",
+  "cloudApiUrl": "https://ca.naturexpress.in/api/tally/ingest",
+  "agentSecret": "REPLACE_WITH_TALLY_BRIDGE_WEBHOOK_SECRET",
+  "firmId": "",
+  "assessmentYear": "2027-28",
+  "financialYear": "2026-27",
+  "fyFromDate": "20260401",
+  "fyToDate": "20270331",
+  "pollIntervalMinutes": 30,
+  "companyOverrides": {}
+}

@@ -5,6 +5,7 @@ import { resolveFirmUuid, listWorkspaceRecords } from "@/lib/server/pgHelpers";
 import { PayToReleaseConfig } from "@/lib/types";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 import { UPLOADS_DIR } from "@/lib/server/db";
+import { downloadFromClientDocumentsBucket } from "@/lib/server/supabaseStorage";
 import fs from "fs";
 import path from "path";
 
@@ -104,7 +105,22 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 1. Check Postgres DOCUMENT_BLOB store
+    // 1. Check Supabase private Storage bucket first
+    if (doc.storage_path) {
+      const cloudBuffer = await downloadFromClientDocumentsBucket(doc.storage_path);
+      if (cloudBuffer) {
+        return new NextResponse(new Uint8Array(cloudBuffer), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `attachment; filename="${encodeURIComponent(doc.file_name)}"`,
+            "Content-Length": cloudBuffer.length.toString(),
+          },
+        });
+      }
+    }
+
+    // 2. Check Postgres DOCUMENT_BLOB store
     const blobRecs = await listWorkspaceRecords<{ documentId: string; base64: string }>(
       firmId,
       "DOCUMENT_BLOB",

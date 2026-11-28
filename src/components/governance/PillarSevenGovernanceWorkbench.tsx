@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   ShieldCheck, 
   FileCheck2, 
@@ -49,26 +49,73 @@ type ActiveTab = 'UDIN_GENERATOR' | 'SQC1_PEER_REVIEW' | 'ARTICLE_TRAINEE_DIARY'
 export default function PillarSevenGovernanceWorkbench() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('UDIN_GENERATOR');
 
-  // UDIN state
-  const [udinItems, setUdinItems] = useState<UdinCertificateItem[]>(SAMPLE_UDIN_ITEMS);
-  const [selectedUdin, setSelectedUdin] = useState<UdinCertificateItem>(SAMPLE_UDIN_ITEMS[0]);
+  // UDIN state (live — no pre-seeded sample arrays)
+  const [udinItems, setUdinItems] = useState<UdinCertificateItem[]>([]);
+  const [selectedUdin, setSelectedUdin] = useState<UdinCertificateItem | null>(null);
   const [bulkGenerating, setBulkGenerating] = useState(false);
 
-  // SQC-1 Workpapers state
-  const [workpapers, setWorkpapers] = useState<AuditWorkpaperItem[]>(SAMPLE_WORKPAPERS);
-  const [declarations, setDeclarations] = useState<IndependenceDeclaration[]>(SAMPLE_DECLARATIONS);
+  // SQC-1 Workpapers state (live from /api/governance/sqc1)
+  const [workpapers, setWorkpapers] = useState<AuditWorkpaperItem[]>([]);
+  const [declarations, setDeclarations] = useState<IndependenceDeclaration[]>([]);
   const [isPieClient, setIsPieClient] = useState(false);
 
-  // Article state
-  const [articles, setArticles] = useState<ArticleTraineeProfile[]>(SAMPLE_ARTICLES);
-  const [selectedArticle, setSelectedArticle] = useState<ArticleTraineeProfile>(SAMPLE_ARTICLES[0]);
+  // Article state (live from /api/staff)
+  const [articles, setArticles] = useState<ArticleTraineeProfile[]>([]);
+  const [selectedArticle, setSelectedArticle] = useState<ArticleTraineeProfile | null>(null);
 
-  // DSC Vault state
-  const [tokens, setTokens] = useState<DscTokenItem[]>(SAMPLE_DSC_TOKENS);
+  // DSC Vault state (live from /api/dsc)
+  const [tokens, setTokens] = useState<DscTokenItem[]>([]);
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [selectedTokenForCheckout, setSelectedTokenForCheckout] = useState<DscTokenItem | null>(null);
   const [checkoutPurpose, setCheckoutPurpose] = useState('MCA V3 Form AOC-4 Filing');
-  const [checkoutStaff, setCheckoutStaff] = useState('Kriti Jain (Article Trainee)');
+  const [checkoutStaff, setCheckoutStaff] = useState('');
+
+  useEffect(() => {
+    fetch('/api/governance/sqc1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success) {
+          if (Array.isArray(d.workpapers)) setWorkpapers(d.workpapers);
+          if (Array.isArray(d.declarations)) setDeclarations(d.declarations);
+          if (Array.isArray(d.udinItems)) {
+            setUdinItems(d.udinItems);
+            if (d.udinItems[0]) setSelectedUdin(d.udinItems[0]);
+          }
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/dsc')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.tokens)) {
+          setTokens(
+            d.tokens.map((t: any) => ({
+              id: t.id,
+              clientName: t.entityName,
+              holderName: t.holderName,
+              pan: t.pan,
+              serialNumber: t.serialNumber,
+              expiryDate: t.validTill,
+              lockerSlot: t.vaultSlot,
+              status: t.currentCustodian?.includes('Checked Out') ? 'CHECKED_OUT' : 'IN_LOCKER',
+              checkedOutTo: t.currentCustodian,
+              purpose: t.checkedOutPurpose,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/staff')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.staff) && d.staff.length > 0) {
+          setCheckoutStaff(`${d.staff[0].fullName} (${d.staff[0].role})`);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Handlers
   const handleBulkGenerateUdin = () => {
@@ -110,32 +157,18 @@ export default function PillarSevenGovernanceWorkbench() {
   // Computations
   const udinStats = BulkUdinEngine.evaluateUdinDeadlines(udinItems);
   const sqc1Health = Sqc1PeerReviewEngine.evaluateEngagementCompliance(workpapers, declarations, isPieClient);
-  const articleForm108 = ArticleTrainingEngine.compileForm108Summary(selectedArticle);
+  const articleForm108 = selectedArticle ? ArticleTrainingEngine.compileForm108Summary(selectedArticle) : null;
   const dscVaultStats = DscLockerEngine.evaluateVaultStatus(tokens);
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner - Clean Institutional Card */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-xs relative overflow-hidden">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 relative z-10">
+    <div className="space-y-5">
+      {/* Compact Enterprise Header */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-50 border border-red-200 text-btred-logo text-xs font-semibold mb-2">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              ICAI SQC-1 Audit Quality &amp; Governance Dossier
-            </div>
-            <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">
-              ICAI SQC-1 Quality Control &amp; Audit Workpaper Dossier
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight">
+              SQC-1 Governance &amp; Audit Workpapers
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-3xl">
-              Permanent &amp; current audit workpapers, independence declarations, statutory attestations, and compliance controls for ICAI Peer Review.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              ICAI Gazette 192/2019 Certified
-            </span>
           </div>
         </div>
 
@@ -239,16 +272,21 @@ export default function PillarSevenGovernanceWorkbench() {
               </div>
 
               <div className="divide-y divide-slate-200 overflow-hidden">
-                {udinItems.map(item => (
-                  <div
-                    key={item.id}
-                    onClick={() => setSelectedUdin(item)}
-                    className={`p-3.5 rounded-lg cursor-pointer transition-all ${
-                      selectedUdin.id === item.id 
-                        ? 'bg-red-50 border border-red-200' 
-                        : 'hover:bg-slate-50'
-                    }`}
-                  >
+                {udinItems.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    No UDIN certificates queued. Sign an audit report in Income Tax &amp; Audit or UDIN Vault to populate.
+                  </div>
+                ) : (
+                  udinItems.map(item => (
+                    <div
+                      key={item.id}
+                      onClick={() => setSelectedUdin(item)}
+                      className={`p-3.5 rounded-lg cursor-pointer transition-all ${
+                        selectedUdin?.id === item.id 
+                          ? 'bg-red-50 border border-red-200' 
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
                     <div className="flex justify-between items-start gap-2">
                       <div>
                         <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700">
@@ -274,12 +312,19 @@ export default function PillarSevenGovernanceWorkbench() {
                       </div>
                     </div>
                   </div>
-                ))}
+                ))
+                )}
               </div>
             </div>
 
             {/* Right: Selected UDIN Watermark & Official Stamp Simulator */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+              {!selectedUdin ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  Select a UDIN record to preview its ICAI QR stamp.
+                </div>
+              ) : (
+              <>
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                   <QrCode className="w-4 h-4 text-red-600" />
@@ -376,6 +421,8 @@ export default function PillarSevenGovernanceWorkbench() {
                     Generate UDIN Now
                   </button>
                 </div>
+              )}
+              </>
               )}
             </div>
           </div>
@@ -556,12 +603,17 @@ export default function PillarSevenGovernanceWorkbench() {
               </h3>
 
               <div className="divide-y divide-slate-200">
-                {articles.map(art => (
+                {articles.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    No article trainees registered in Staff Master.
+                  </div>
+                ) : (
+                articles.map(art => (
                   <div
                     key={art.id}
                     onClick={() => setSelectedArticle(art)}
                     className={`p-3 rounded-lg cursor-pointer transition-all ${
-                      selectedArticle.id === art.id 
+                      selectedArticle?.id === art.id 
                         ? 'bg-red-50 border border-red-200' 
                         : 'hover:bg-slate-50'
                     }`}
@@ -580,12 +632,19 @@ export default function PillarSevenGovernanceWorkbench() {
                       <span>Leaves: {art.totalLeaveTakenDays} days</span>
                     </div>
                   </div>
-                ))}
+                ))
+                )}
               </div>
             </div>
 
             {/* Right: Selected Article Form 108 Training Audit */}
             <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-5">
+              {!selectedArticle || !articleForm108 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  Select an article trainee to view Form 108 training audit.
+                </div>
+              ) : (
+              <>
               <div className="flex justify-between items-start">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">{selectedArticle.fullName}</h3>
@@ -709,6 +768,8 @@ export default function PillarSevenGovernanceWorkbench() {
                   Generate Form 108 Certificate
                 </button>
               </div>
+              </>
+              )}
             </div>
           </div>
         </div>

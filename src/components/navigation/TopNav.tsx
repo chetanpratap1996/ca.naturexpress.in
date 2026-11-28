@@ -29,11 +29,13 @@ import {
   X,
   Bell,
   Calendar,
-  Scale
+  Scale,
+  Settings
 } from "lucide-react";
 const CommandPaletteModal = dynamic(() => import("@/components/shared/CommandPaletteModal").then(m => m.CommandPaletteModal), { ssr: false });
 const InstallAppModal = dynamic(() => import("@/components/shared/InstallAppModal").then(m => m.InstallAppModal), { ssr: false });
 const NotificationCenterModal = dynamic(() => import("@/components/notifications/NotificationCenterModal").then(m => m.NotificationCenterModal), { ssr: false });
+const FirmSettingsModal = dynamic(() => import("@/components/firm/FirmSettingsModal").then(m => m.FirmSettingsModal), { ssr: false });
 import { usePwaInstall } from "@/components/shared/usePwaInstall";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 
@@ -109,7 +111,12 @@ export const TopNav: React.FC<TopNavProps> = ({
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isFyMenuOpen, setIsFyMenuOpen] = useState(false);
   const [isGstinMenuOpen, setIsGstinMenuOpen] = useState(false);
+  const [isFirmSettingsOpen, setIsFirmSettingsOpen] = useState(false);
+  const [firmOverride, setFirmOverride] = useState<{ firmName: string; frn: string } | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  const activeFirmName = firmOverride?.firmName || currentUser?.firmName || DEFAULT_FIRM_BRANDING.firmName;
+  const activeFirmFrn = firmOverride?.frn || currentUser?.firmFrn || DEFAULT_FIRM_BRANDING.frn;
 
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -129,15 +136,19 @@ export const TopNav: React.FC<TopNavProps> = ({
     return () => window.removeEventListener("bt_notification_received", handler);
   }, [currentUser?.id]);
 
-  // Single Global Keyboard Shortcut (⌘K / Ctrl+K) -> Opens Unified Command & Client Switcher
+  // Single Global Keyboard Shortcut (⌘K / Ctrl+K) + Escape closes any open header menu
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (isCommandOpen) closeCommandPalette();
         else openCommandPalette("ALL");
-      } else if (e.key === "Escape" && isCommandOpen) {
-        closeCommandPalette();
+      } else if (e.key === "Escape") {
+        if (isCommandOpen) closeCommandPalette();
+        setIsGstinMenuOpen(false);
+        setIsFyMenuOpen(false);
+        setIsProfileMenuOpen(false);
+        setIsNotificationOpen(false);
       }
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
@@ -181,10 +192,10 @@ export const TopNav: React.FC<TopNavProps> = ({
               <ShieldCheck className="w-3.5 h-3.5 text-btred-logo shrink-0" />
               <div className="leading-tight">
                 <span className="font-extrabold text-slate-900 block text-[11px] truncate max-w-[180px] 2xl:max-w-[240px]">
-                  {DEFAULT_FIRM_BRANDING.firmName}
+                  {activeFirmName}
                 </span>
                 <span className="text-[10px] text-slate-500 font-mono">
-                  FRN: {DEFAULT_FIRM_BRANDING.frn} &bull; SQC-1
+                  FRN: {activeFirmFrn} &bull; SQC-1
                 </span>
               </div>
             </div>
@@ -209,7 +220,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           {!isClientMode && (
             <div className="flex items-center gap-1.5 sm:gap-2 flex-1 justify-center max-w-3xl min-w-0">
               {/* Active Client Context Switcher Pill */}
-              <div className="flex items-center h-9 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-2.5 gap-1.5 min-w-0 transition shadow-2xs">
+              <div className="flex items-center h-9 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-2.5 gap-1.5 min-w-0 transition shadow-2xs shrink-0">
                 <button
                   type="button"
                   onClick={() => openCommandPalette("CLIENTS")}
@@ -217,66 +228,102 @@ export const TopNav: React.FC<TopNavProps> = ({
                   title="Select or switch active client"
                 >
                   <Building2 className={`w-3.5 h-3.5 shrink-0 ${selectedClient && !isFirmWideView ? "text-btred-logo" : "text-slate-500"}`} />
-                  <span className="text-xs font-bold text-slate-900 truncate max-w-[110px] sm:max-w-[170px] lg:max-w-[210px]">
+                  <span className="text-xs font-bold text-slate-900 truncate max-w-[120px] sm:max-w-[170px] lg:max-w-[200px] whitespace-nowrap">
                     {selectedClient && !isFirmWideView
                       ? selectedClient.tradeName || selectedClient.name
                       : "All Clients"}
                   </span>
-                  {selectedClient && !isFirmWideView && (selectedGstin || selectedClient.gstin) && (
-                    <span className="hidden 2xl:inline font-mono text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 shrink-0">
-                      {selectedGstin || selectedClient.gstin}
-                    </span>
-                  )}
                   <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                 </button>
 
-                {availableGstins.length > 1 && selectedClient && !isFirmWideView && (
-                  <div className="relative">
+                {selectedClient && !isFirmWideView && (
+                  <>
+                    <span className="h-4 w-px bg-slate-200 shrink-0" aria-hidden="true" />
                     <button
                       type="button"
-                      onClick={() => setIsGstinMenuOpen((o) => !o)}
-                      className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded-md hidden sm:inline-flex items-center gap-0.5"
+                      onClick={() => clearClientContext()}
+                      className="p-0.5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700 shrink-0"
+                      title="Clear client filter (Show All Clients)"
                     >
-                      <span>{availableGstins.length} GSTINs</span>
-                      <ChevronDown className="w-2.5 h-2.5" />
+                      <X className="w-3 h-3" />
                     </button>
-                    {isGstinMenuOpen && (
-                      <div className="absolute top-full left-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-50">
-                        {availableGstins.map((g) => (
-                          <button
-                            key={g.gstin}
-                            type="button"
-                            onClick={() => {
-                              selectGstin(g.gstin);
-                              setIsGstinMenuOpen(false);
-                            }}
-                            className={`w-full text-left p-2 rounded-lg text-xs flex items-center justify-between hover:bg-slate-50 ${
-                              selectedGstin === g.gstin ? "bg-blue-50 font-bold" : ""
-                            }`}
-                          >
-                            <div>
-                              <div className="font-mono text-slate-900">{g.gstin}</div>
-                              <div className="text-[10px] text-slate-500">{g.stateName}</div>
-                            </div>
-                            {selectedGstin === g.gstin && <Check className="w-3.5 h-3.5 text-blue-600" />}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {selectedClient && !isFirmWideView && (
-                  <button
-                    type="button"
-                    onClick={() => clearClientContext()}
-                    className="p-0.5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700 shrink-0"
-                    title="Clear client filter (Show All Clients)"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+                  </>
                 )}
               </div>
+
+              {/* Separate Enterprise GSTIN / State Context Pill */}
+              {availableGstins.length > 0 && selectedClient && !isFirmWideView && (() => {
+                const activeGstinObj =
+                  availableGstins.find((g) => g.gstin === selectedGstin) || availableGstins[0];
+                const activeGstinCode = activeGstinObj?.gstin || selectedGstin || selectedClient.gstin || "";
+                const stateCode = activeGstinCode.slice(0, 2);
+                const stateLabel = activeGstinObj?.stateName
+                  ? activeGstinObj.stateName.split(" ")[0]
+                  : "GSTIN";
+
+                return (
+                  <div className="relative hidden sm:block shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsFyMenuOpen(false);
+                        setIsProfileMenuOpen(false);
+                        setIsGstinMenuOpen((o) => !o);
+                      }}
+                      className="h-9 inline-flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-2.5 rounded-xl text-xs font-bold text-slate-700 transition shadow-2xs whitespace-nowrap"
+                      title={activeGstinCode ? `Active GSTIN: ${activeGstinCode}` : "Switch GSTIN"}
+                    >
+                      <span className="font-mono text-[10px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                        {stateCode || "GST"}
+                      </span>
+                      <span className="text-slate-800 hidden md:inline">{stateLabel}</span>
+                      <span className="hidden 2xl:inline font-mono text-[11px] text-slate-500 font-semibold">
+                        {activeGstinCode}
+                      </span>
+                      {availableGstins.length > 1 && (
+                        <span className="text-[10px] font-bold text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded-full">
+                          {availableGstins.length}
+                        </span>
+                      )}
+                      {availableGstins.length > 1 && (
+                        <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                      )}
+                    </button>
+                    {isGstinMenuOpen && availableGstins.length > 1 && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setIsGstinMenuOpen(false)}
+                        />
+                        <div className="absolute top-full left-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-50">
+                          <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1">
+                            Switch State GSTIN ({availableGstins.length})
+                          </div>
+                          {availableGstins.map((g) => (
+                            <button
+                              key={g.gstin}
+                              type="button"
+                              onClick={() => {
+                                selectGstin(g.gstin);
+                                setIsGstinMenuOpen(false);
+                              }}
+                              className={`w-full text-left p-2 rounded-lg text-xs flex items-center justify-between hover:bg-slate-50 transition ${
+                                selectedGstin === g.gstin ? "bg-blue-50/80 font-bold" : ""
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-mono text-slate-900 font-semibold">{g.gstin}</div>
+                                <div className="text-[10px] text-slate-500 truncate">{g.stateName}</div>
+                              </div>
+                              {selectedGstin === g.gstin && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Financial Year Pill */}
               <div className="relative hidden sm:block shrink-0">
@@ -291,24 +338,30 @@ export const TopNav: React.FC<TopNavProps> = ({
                   <ChevronDown className="w-3 h-3 text-slate-400" />
                 </button>
                 {isFyMenuOpen && (
-                  <div className="absolute top-full left-0 mt-1.5 w-32 bg-white border border-slate-200 rounded-xl shadow-xl p-1 z-50">
-                    {availableFys.map((fy) => (
-                      <button
-                        key={fy}
-                        type="button"
-                        onClick={() => {
-                          selectFy(fy);
-                          setIsFyMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between ${
-                          fy === selectedFy ? "bg-red-50 text-btred-logo" : "hover:bg-slate-50 text-slate-700"
-                        }`}
-                      >
-                        <span>FY {fy}</span>
-                        {fy === selectedFy && <Check className="w-3 h-3 text-btred-logo" />}
-                      </button>
-                    ))}
-                  </div>
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setIsFyMenuOpen(false)}
+                    />
+                    <div className="absolute top-full left-0 mt-1.5 w-32 bg-white border border-slate-200 rounded-xl shadow-xl p-1 z-50">
+                      {availableFys.map((fy) => (
+                        <button
+                          key={fy}
+                          type="button"
+                          onClick={() => {
+                            selectFy(fy);
+                            setIsFyMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between ${
+                            fy === selectedFy ? "bg-red-50 text-btred-logo" : "hover:bg-slate-50 text-slate-700"
+                          }`}
+                        >
+                          <span>FY {fy}</span>
+                          {fy === selectedFy && <Check className="w-3 h-3 text-btred-logo" />}
+                        </button>
+                      ))}
+                    </div>
+                  </>
                 )}
               </div>
 
@@ -443,11 +496,11 @@ export const TopNav: React.FC<TopNavProps> = ({
                   <div className="px-3 py-2 text-[11px] text-slate-600 space-y-1.5 border-t border-slate-100">
                     <div className="flex items-center justify-between">
                       <span>CA Firm:</span>
-                      <strong className="text-slate-900 truncate max-w-[170px]">{DEFAULT_FIRM_BRANDING.firmName}</strong>
+                      <strong className="text-slate-900 truncate max-w-[170px]">{activeFirmName}</strong>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>ICAI FRN:</span>
-                      <strong className="font-mono text-btred-logo font-bold">{DEFAULT_FIRM_BRANDING.frn}</strong>
+                      <strong className="font-mono text-btred-logo font-bold">{activeFirmFrn}</strong>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Peer Review:</span>
@@ -504,6 +557,19 @@ export const TopNav: React.FC<TopNavProps> = ({
                     >
                       <Scale className="w-4 h-4 text-btred-logo" />
                       <span>Open Quick Desk &amp; Calculators</span>
+                    </button>
+                  )}
+
+                  {!isClientMode && (
+                    <button
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        setIsFirmSettingsOpen(true);
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl hover:bg-slate-100 flex items-center gap-2 text-slate-800 font-bold transition text-xs"
+                    >
+                      <Settings className="w-4 h-4 text-slate-600" />
+                      <span>Firm Profile, Bank &amp; UPI Settings</span>
                     </button>
                   )}
 
@@ -583,6 +649,13 @@ export const TopNav: React.FC<TopNavProps> = ({
         onNavigateTab={onNavigateTab}
         onOpenClientBroadcaster={onOpenClientBroadcaster}
         currentUserRole={currentUser?.role}
+      />
+
+      {/* Day-1 Firm Profile, Bank & UPI Settings Modal */}
+      <FirmSettingsModal
+        isOpen={isFirmSettingsOpen}
+        onClose={() => setIsFirmSettingsOpen(false)}
+        onSaved={(firm) => setFirmOverride({ firmName: firm.firmName, frn: firm.frn })}
       />
     </>
   );

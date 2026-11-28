@@ -76,15 +76,13 @@ export const UdinVault: React.FC<UdinVaultProps> = ({ clients = [] }) => {
   };
 
   React.useEffect(() => {
-    if (!selectedClient || isFirmWideView) {
-      setEntries([]);
-      return;
-    }
     let active = true;
     setIsLoadingRecords(true);
-    fetch(`/api/governance/records?recordType=UDIN_ENTRY&entityId=${encodeURIComponent(selectedClient.id)}`, {
-      credentials: "include",
-    })
+    const url =
+      selectedClient && !isFirmWideView
+        ? `/api/governance/records?recordType=UDIN_ENTRY&entityId=${encodeURIComponent(selectedClient.id)}`
+        : `/api/governance/records?recordType=UDIN_ENTRY`;
+    fetch(url, { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active) return;
@@ -288,18 +286,16 @@ export const UdinVault: React.FC<UdinVaultProps> = ({ clients = [] }) => {
   return (
     <div className="space-y-6">
       {/* Enterprise-Grade Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-slate-900 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                ICAI Council Directive &bull; 60-Day Mandate &bull; MRN: Gunjan
-              </span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <KeyRound className="w-5 h-5 text-purple-700" />
-              UDIN Compliance &amp; Regulatory Vault
+      <div className="bg-white border border-slate-200 rounded-xl p-4 text-slate-900 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <KeyRound className="w-5 h-5 text-purple-700 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              UDIN Vault
             </h1>
+            <span className="text-xs text-slate-500 font-medium">
+              (60-Day ICAI Window &bull; {pendingCount} pending)
+            </span>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -343,6 +339,35 @@ export const UdinVault: React.FC<UdinVaultProps> = ({ clients = [] }) => {
           </div>
         </div>
       </div>
+
+      {/* 60-Day Sentinel Alert (Expiring <= 15 days) */}
+      {(() => {
+        const urgentUdins = effectiveEntries.filter(
+          (e: UdinEntry) =>
+            (e.status === "PENDING_GENERATION" || e.status === "EXPIRING_SOON") &&
+            getEffectiveDaysRemaining(e) <= 15
+        );
+        if (urgentUdins.length === 0) return null;
+        const minDays = Math.min(...urgentUdins.map(getEffectiveDaysRemaining));
+        return (
+          <div className="bg-red-50 border border-red-200 text-red-900 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>
+                <strong>60-Day UDIN Sentinel:</strong> {urgentUdins.length} signed report(s) have{" "}
+                <strong>{minDays} day(s)</strong> remaining before ICAI window expires.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilterType("PENDING")}
+              className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg shrink-0"
+            >
+              Show Pending
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

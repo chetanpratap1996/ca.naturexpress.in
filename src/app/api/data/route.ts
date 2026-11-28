@@ -47,18 +47,18 @@ export async function GET(request: NextRequest) {
       gstFilingMetaRecs,
     ] = await Promise.all([
       pool.query("SELECT * FROM public.firms WHERE id = $1 LIMIT 1", [firmId]),
-      pool.query("SELECT * FROM public.client_groups WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
-      pool.query("SELECT * FROM public.client_entities WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
-      pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 ORDER BY due_date ASC", [firmId]),
+      pool.query("SELECT id, group_name, promoter_name, promoter_phone, promoter_email, unbilled_wip_total, overdue_fees_total FROM public.client_groups WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 1500", [firmId]),
+      pool.query("SELECT id, group_id, entity_name, type, pan, gstin, cin, tan, turnover_cr, partner_in_charge_id, assigned_article_id, incorporation_year, penalty_risk_accrued, primary_contact_name, primary_contact_phone, primary_contact_email, primary_contact_designation FROM public.client_entities WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 1500", [firmId]),
+      pool.query("SELECT id, entity_id, category, title, period, due_date, status, assigned_to_id, reviewed_by_id, priority, penalty_risk, accruing_daily_penalty, missing_docs_list, chase_count, arn_number, official_udin, filing_date FROM public.compliance_tasks WHERE firm_id = $1 ORDER BY due_date ASC LIMIT 2500", [firmId]),
       pool.query("SELECT id, full_name FROM public.users WHERE firm_id = $1", [firmId]),
-      pool.query("SELECT * FROM public.invoices WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
+      pool.query("SELECT id, invoice_no, entity_id, service_description, sac_code, taxable_amount, gst_rate, gst_amount, total_amount, due_date, status, client_utr_number, client_payment_mode, client_payment_date, client_payer_note, reconciled_at FROM public.invoices WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 1000", [firmId]),
       isClientRole
         ? Promise.resolve({ rows: [] })
-        : pool.query("SELECT * FROM public.dsc_vault WHERE firm_id = $1 ORDER BY valid_till ASC", [firmId]),
-      pool.query("SELECT * FROM public.documents WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
+        : pool.query("SELECT id, entity_id, holder_name, holder_pan, serial_number, token_type, valid_till, vault_slot, checked_out_at, checked_out_purpose FROM public.dsc_vault WHERE firm_id = $1 ORDER BY valid_till ASC LIMIT 1000", [firmId]),
+      pool.query("SELECT id, entity_id, category, file_name, file_size_bytes, financial_year, review_status, review_notes, created_at FROM public.documents WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 500", [firmId]),
       isClientRole || isStaffSubRole
         ? Promise.resolve({ rows: [] })
-        : pool.query("SELECT * FROM public.audit_logs WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 200", [firmId]),
+        : pool.query("SELECT id, actor_name, actor_role, entity_name, action, details, category, created_at FROM public.audit_logs WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 100", [firmId]),
       listWorkspaceRecords<PayToReleaseConfig>(firmId, "PAY_TO_RELEASE_CONFIG", isClientRole ? auth.clientEntityId || null : null),
       isClientRole ? Promise.resolve([]) : listWorkspaceRecords<PortalCredential>(firmId, "PORTAL_CREDENTIAL"),
       listWorkspaceRecords<NotificationItem>(firmId, "NOTIFICATION", isClientRole ? auth.clientEntityId || null : null),

@@ -65,9 +65,9 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
           </span>
-          <span className="font-extrabold text-slate-800 truncate">GPA &amp; Co., Chartered Accountants</span>
+          <span className="font-extrabold text-slate-800 truncate">Brains &amp; Taxes — CA Operating System</span>
           <span className="text-slate-400 hidden sm:inline">&bull;</span>
-          <span className="hidden sm:inline font-medium text-slate-500 truncate">ICAI FRN: {DEFAULT_FIRM_BRANDING.frn} &bull; Peer-Review Certified Practice</span>
+          <span className="hidden sm:inline font-medium text-slate-500 truncate">ICAI SQC-1 Ready &bull; Multi-Tenant Practice &amp; Client Portal</span>
         </div>
         <div className="flex items-center gap-2 sm:gap-3 text-xs shrink-0">
           <Link
@@ -103,10 +103,10 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
             <BtLogo size="sm" showTagline={false} />
             <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-3">
               <span className="text-xs font-bold text-slate-800">
-                GPA &amp; Co. CA Operating System
+                CA Practice Operating System
               </span>
               <span className="text-[10px] text-emerald-800 font-bold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 hidden lg:inline">
-                Supabase Live Cloud DB
+                Enterprise Cloud
               </span>
             </div>
           </div>
@@ -162,7 +162,7 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
             <ShieldCheck className="w-3.5 h-3.5 text-btred-logo shrink-0" />
             <span>Official Client &amp; Practice Compliance Portal</span>
             <span className="text-red-400 hidden sm:inline">&bull;</span>
-            <span className="hidden sm:inline">ICAI FRN: {DEFAULT_FIRM_BRANDING.frn}</span>
+            <span className="hidden sm:inline">ICAI SQC-1 &amp; Peer-Review Ready</span>
           </div>
 
           {/* Punchy Headline */}
@@ -283,7 +283,7 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
                 <span>Interactive Practice Capabilities</span>
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
-                Explore How GPA &amp; Co. Delivers Maximum Value
+                Explore How Your CA Practice Delivers Maximum Value
               </h2>
             </div>
             
@@ -349,8 +349,8 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
                     </div>
                     <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                       <span className="text-[10px] text-slate-600 uppercase font-bold block">Direct Bank Deposit</span>
-                      <strong className="text-slate-900 font-bold">ICICI Bank Current Account (New Palasia, Indore)</strong>
-                      <span className="text-[10px] text-slate-500 font-mono block">A/C: 657005601799 &bull; IFSC: ICIC0006570</span>
+                      <strong className="text-slate-900 font-bold">Firm Current Account (Configured in Settings)</strong>
+                      <span className="text-[10px] text-slate-500 font-mono block">A/C: ••••••••XXXX &bull; IFSC: Configured per Firm</span>
                     </div>
                   </div>
                 </div>
@@ -371,9 +371,9 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
                   </div>
 
                   <div className="mx-auto w-32 h-32 bg-white rounded-xl p-2 flex flex-col items-center justify-center border-2 border-slate-200 shadow-sm relative">
-                    <div className="w-full h-full bg-slate-50 border border-slate-200 rounded-lg flex flex-col items-center justify-center p-1 text-slate-800">
-                      <img src="/brainsandtaxes_qrcode.jpg" alt="Brains & Taxes UPI QR" className="w-20 h-20 mx-auto object-contain rounded-lg" />
-                      <span className="text-[8px] font-mono mt-0.5 text-slate-600 font-bold">BRAINSANDTAXES@icici</span>
+                    <div className="w-full h-full bg-slate-50 border border-slate-200 rounded-lg flex flex-col items-center justify-center p-2 text-slate-800">
+                      <QrCode className="w-16 h-16 text-slate-700" />
+                      <span className="text-[8px] font-mono mt-1 text-slate-600 font-bold">yourfirm@upi</span>
                     </div>
                   </div>
 
@@ -691,7 +691,7 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
               onClick={() => onOpenLogin()}
               className="w-full bg-btred-logo hover:bg-btred-700 text-white font-black py-3.5 rounded-2xl text-xs transition flex items-center justify-center gap-2 shadow-sm active:scale-95"
             >
-              <span>Sign In to CA Partner Cockpit (GPA &amp; Co.)</span>
+              <span>Sign In to CA Partner Cockpit</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -709,7 +709,7 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 text-slate-600 font-bold bg-white">
                   <th className="py-3 px-4">Feature / Bottleneck</th>
-                  <th className="py-3 px-4 text-emerald-800 bg-emerald-50 rounded-t-xl font-extrabold">TaxoBrain (GPA &amp; Co.)</th>
+                  <th className="py-3 px-4 text-emerald-800 bg-emerald-50 rounded-t-xl font-extrabold">Brains &amp; Taxes OS</th>
                   <th className="py-3 px-4">Legacy Practice Tools (Jamku / Aalekh)</th>
                   <th className="py-3 px-4">WhatsApp / Google Drive</th>
                 </tr>
@@ -741,7 +741,7 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
                 </tr>
                 <tr>
                   <td className="py-3.5 px-4 font-bold text-slate-900">Database &amp; Data Ownership</td>
-                  <td className="py-3.5 px-4 text-emerald-900 font-extrabold bg-emerald-50/60">100% Free Supabase PostgreSQL Cloud</td>
+                  <td className="py-3.5 px-4 text-emerald-900 font-extrabold bg-emerald-50/60">Dedicated Multi-Tenant PostgreSQL (Data in India)</td>
                   <td className="py-3.5 px-4 text-slate-500">Vendor Locked-in Proprietary DB</td>
                   <td className="py-3.5 px-4 text-slate-500">Unencrypted Personal Google Drives</td>
                 </tr>
@@ -755,9 +755,9 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
       <footer className="border-t border-slate-200 bg-slate-50 text-slate-600 text-xs py-8 px-4 sm:px-8 mb-16 sm:mb-0">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="font-extrabold text-slate-900">{DEFAULT_FIRM_BRANDING.firmName}</p>
+            <p className="font-extrabold text-slate-900">Brains &amp; Taxes — CA Practice OS</p>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              ICAI FRN: {DEFAULT_FIRM_BRANDING.frn} &bull; Peer-Review Certified &bull; AES-256 Cloud Storage &bull; Data Stored in India
+              ICAI SQC-1 Ready &bull; Peer-Review Compliant &bull; AES-256 Cloud Storage &bull; Data Stored in India
             </p>
           </div>
           <div className="flex items-center gap-4 text-slate-600">
@@ -785,6 +785,19 @@ export const SaasGateway: React.FC<SaasGatewayProps> = ({
           <span>Client Portal</span>
         </button>
       </div>
+
+      <PracticeRegistrationModal
+        isOpen={isRegisterModalOpen}
+        onClose={() => setIsRegisterModalOpen(false)}
+        onRegistered={(user) => {
+          setIsRegisterModalOpen(false);
+          if (onPracticeRegistered) {
+            onPracticeRegistered(user);
+          } else {
+            window.location.reload();
+          }
+        }}
+      />
 
     </div>
   );

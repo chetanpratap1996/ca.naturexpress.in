@@ -78,14 +78,12 @@ export const AssesseeApprovalDesk: React.FC<AssesseeApprovalDeskProps> = ({ clie
   };
 
   React.useEffect(() => {
-    if (!selectedClient || isFirmWideView) {
-      setApprovals([]);
-      return;
-    }
     let active = true;
-    fetch(`/api/governance/records?recordType=ASSESSEE_APPROVAL&entityId=${encodeURIComponent(selectedClient.id)}`, {
-      credentials: "include",
-    })
+    const url =
+      selectedClient && !isFirmWideView
+        ? `/api/governance/records?recordType=ASSESSEE_APPROVAL&entityId=${encodeURIComponent(selectedClient.id)}`
+        : `/api/governance/records?recordType=ASSESSEE_APPROVAL`;
+    fetch(url, { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active) return;
@@ -154,9 +152,16 @@ export const AssesseeApprovalDesk: React.FC<AssesseeApprovalDeskProps> = ({ clie
   };
 
   const handleSignComplete = async (signedRecord: ApprovalRecord) => {
+    const matchedClient =
+      (selectedClient && !isFirmWideView ? selectedClient : undefined) ||
+      clients.find(
+        (c) =>
+          (signedRecord.clientPan && c.pan === signedRecord.clientPan) ||
+          c.name === signedRecord.clientName
+      );
     setApprovals(prev => prev.map(a => a.id === signedRecord.id ? signedRecord : a));
-    await persistApproval(signedRecord, selectedClient?.id);
-    if (selectedClient && (signedRecord.filingType === "TAX_AUDIT_3CD" || signedRecord.filingType === "BALANCE_SHEET_AUDIT")) {
+    await persistApproval(signedRecord, matchedClient?.id);
+    if (matchedClient && (signedRecord.filingType === "TAX_AUDIT_3CD" || signedRecord.filingType === "BALANCE_SHEET_AUDIT")) {
       try {
         const nextUdin = {
           id: `udin-${Date.now()}`,
@@ -178,7 +183,7 @@ export const AssesseeApprovalDesk: React.FC<AssesseeApprovalDeskProps> = ({ clie
           credentials: "include",
           body: JSON.stringify({
             recordType: "UDIN_ENTRY",
-            entityId: selectedClient.id,
+            entityId: matchedClient.id,
             payload: nextUdin,
           }),
         });
@@ -205,18 +210,16 @@ export const AssesseeApprovalDesk: React.FC<AssesseeApprovalDeskProps> = ({ clie
   return (
     <div className="space-y-6">
       {/* Enterprise-Grade Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-slate-900 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                ICAI SA 580 Compliance &bull; Client Representation &bull; Indian Evidence Act Sec 65B
-              </span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <FileCheck className="w-5 h-5 text-teal-700" />
-              Assessee Verification &amp; Legal Sign-off Trail
+      <div className="bg-white border border-slate-200 rounded-xl p-4 text-slate-900 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <FileCheck className="w-5 h-5 text-teal-700 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              Assessee Sign-off (SA 580)
             </h1>
+            <span className="text-xs text-slate-500 font-medium">
+              ({lockedCount} signed &bull; {pendingCount} pending)
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">

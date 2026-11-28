@@ -42,8 +42,8 @@ export async function GET(req: NextRequest) {
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
     const [{ rows: entRows }, { rows: dscRows }] = await Promise.all([
-      pool.query("SELECT id, entity_name, group_id FROM public.client_entities WHERE firm_id = $1", [firmId]),
-      pool.query("SELECT * FROM public.dsc_vault WHERE firm_id = $1 ORDER BY valid_till ASC", [firmId]),
+      pool.query("SELECT id, entity_name, group_id FROM public.client_entities WHERE firm_id = $1 LIMIT 2000", [firmId]),
+      pool.query("SELECT * FROM public.dsc_vault WHERE firm_id = $1 ORDER BY valid_till ASC LIMIT 1000", [firmId]),
     ]);
 
     const entityMap = new Map<string, { name: string; groupId: string }>();
@@ -162,6 +162,25 @@ export async function POST(req: NextRequest) {
     );
 
     const row = ins.rows[0];
+    const mappedToken = mapDscRow(row, new Map([[ent.id, { name: ent.entity_name, groupId: ent.group_id }]]));
+
+    // Auto-create DSC Renewal task in compliance_tasks if expiring within 30 days
+    if (mappedToken.daysToExpiry <= 30) {
+      const taskTitle = `DSC Renewal: ${row.holder_name} (${row.serial_number})`;
+      const existingTask = await pool.query(
+        "SELECT id FROM public.compliance_tasks WHERE firm_id = $1 AND entity_id = $2 AND LOWER(title) = LOWER($3) LIMIT 1",
+        [firmId, ent.id, taskTitle]
+      );
+      if (existingTask.rows.length === 0) {
+        await pool.query(
+          `INSERT INTO public.compliance_tasks (
+            firm_id, entity_id, category, title, period, due_date, status, priority, penalty_risk, accruing_daily_penalty, missing_docs_list
+          ) VALUES ($1, $2, 'ROC_MCA'::compliance_category, $3, $4, $5, 'DOCUMENTS_AWAITED'::workflow_status, 'HIGH'::task_priority, 0, 0, $6::jsonb)`,
+          [firmId, ent.id, taskTitle, "DSC Renewal", expiryDate, JSON.stringify(["Aadhaar/PAN eKYC & Video Verification"])]
+        );
+      }
+    }
+
     await appendPgAuditLog({
       firmId,
       actorId: auth.user?.id,
@@ -174,8 +193,7 @@ export async function POST(req: NextRequest) {
       category: "SECURITY",
     });
 
-    const entityMap = new Map([[ent.id, { name: ent.entity_name, groupId: ent.group_id }]]);
-    return NextResponse.json({ success: true, token: mapDscRow(row, entityMap) });
+    return NextResponse.json({ success: true, token: mappedToken });
   } catch (error: any) {
     console.error("POST /api/dsc error:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

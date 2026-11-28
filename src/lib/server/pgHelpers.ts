@@ -5,23 +5,43 @@ import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Resolves the authoritative UUID firm_id in PostgreSQL for the authenticated caller.
+ * Resolves and verifies the authoritative UUID firm_id in PostgreSQL for the authenticated caller.
+ * Fails closed if firmId is missing/invalid or if the user account has been deactivated.
  */
 export async function resolveFirmUuid(auth: ServerAuthContext): Promise<string> {
-  const pool = getPostgresPool();
-  if (auth.firmId && UUID_REGEX.test(auth.firmId)) {
-    const check = await pool.query("SELECT id FROM public.firms WHERE id = $1 LIMIT 1", [auth.firmId]);
-    if (check.rows[0]?.id) return check.rows[0].id;
+  if (!auth.isAuthenticated || !auth.firmId || !UUID_REGEX.test(auth.firmId)) {
+    throw new Error("UNAUTHORIZED_TENANT: Valid authenticated firm scope is required.");
   }
-  const frn = auth.user?.firmFrn || DEFAULT_FIRM_BRANDING.frn;
-  const byFrn = await pool.query("SELECT id FROM public.firms WHERE frn = $1 LIMIT 1", [frn]);
-  if (byFrn.rows[0]?.id) return byFrn.rows[0].id;
 
-  const fallback = await pool.query("SELECT id FROM public.firms ORDER BY created_at ASC LIMIT 1");
-  if (!fallback.rows[0]?.id) {
-    throw new Error("No firm record found in PostgreSQL.");
+  const pool = getPostgresPool();
+  const check = await pool.query("SELECT id FROM public.firms WHERE id = $1 LIMIT 1", [auth.firmId]);
+  if (!check.rows[0]?.id) {
+    throw new Error("UNAUTHORIZED_TENANT: Firm tenant not found.");
   }
-  return fallback.rows[0].id;
+  const firmId: string = check.rows[0].id;
+
+  // Enforce live session revocation against PostgreSQL on every API call
+  if (auth.role === "CLIENT") {
+    if (auth.clientEntityId && UUID_REGEX.test(auth.clientEntityId)) {
+      const entCheck = await pool.query(
+        "SELECT 1 FROM public.client_entities WHERE id = $1 AND firm_id = $2 LIMIT 1",
+        [auth.clientEntityId, firmId]
+      );
+      if (entCheck.rows.length === 0) {
+        throw new Error("UNAUTHORIZED_TENANT: Client entity is no longer active in this firm.");
+      }
+    }
+  } else if (auth.user?.id && UUID_REGEX.test(auth.user.id)) {
+    const userCheck = await pool.query(
+      "SELECT is_active FROM public.users WHERE id = $1 AND firm_id = $2 LIMIT 1",
+      [auth.user.id, firmId]
+    );
+    if (!userCheck.rows[0] || userCheck.rows[0].is_active !== true) {
+      throw new Error("ACCOUNT_INACTIVE: User account has been deactivated.");
+    }
+  }
+
+  return firmId;
 }
 
 /**

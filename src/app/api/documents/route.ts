@@ -9,6 +9,10 @@ import {
 } from "@/lib/server/pgHelpers";
 import { getAutopilotPolicy, matchAndAdvanceTasksForDocument } from "@/lib/automation/postgresAutopilot";
 import { UPLOADS_DIR } from "@/lib/server/db";
+import {
+  isSupabaseStorageConfigured,
+  uploadToClientDocumentsBucket,
+} from "@/lib/server/supabaseStorage";
 import fs from "fs";
 import path from "path";
 
@@ -53,15 +57,19 @@ export async function GET(req: NextRequest) {
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
+    const rawLimit = parseInt(req.nextUrl.searchParams.get("limit") || "500", 10) || 500;
+    const limit = Math.min(1000, Math.max(1, rawLimit));
+    const page = Math.max(1, parseInt(req.nextUrl.searchParams.get("page") || "1", 10) || 1);
+    const offset = (page - 1) * limit;
 
     const [{ rows: entRows }, { rows: docRows }] = await Promise.all([
-      pool.query("SELECT id, entity_name FROM public.client_entities WHERE firm_id = $1", [firmId]),
+      pool.query("SELECT id, entity_name FROM public.client_entities WHERE firm_id = $1 LIMIT 2000", [firmId]),
       auth.role === "CLIENT" && auth.clientEntityId && UUID_REGEX.test(auth.clientEntityId)
         ? pool.query(
-            "SELECT * FROM public.documents WHERE firm_id = $1 AND entity_id = $2 ORDER BY created_at DESC",
-            [firmId, auth.clientEntityId]
+            "SELECT * FROM public.documents WHERE firm_id = $1 AND entity_id = $2 ORDER BY created_at DESC LIMIT $3 OFFSET $4",
+            [firmId, auth.clientEntityId, limit, offset]
           )
-        : pool.query("SELECT * FROM public.documents WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
+        : pool.query("SELECT * FROM public.documents WHERE firm_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3", [firmId, limit, offset]),
     ]);
 
     const entityMap = new Map<string, string>();
@@ -126,9 +134,12 @@ export async function POST(req: NextRequest) {
           }
           fileSizeBytes = buffer.length;
           storagePath = `${firmId}/${entity.id}/${Date.now()}_${safeBaseName}`;
-          const diskDir = path.join(UPLOADS_DIR, firmId, entity.id);
-          fs.mkdirSync(diskDir, { recursive: true });
-          fs.writeFileSync(path.join(diskDir, path.basename(storagePath)), buffer);
+          const uploadedToCloud = await uploadToClientDocumentsBucket(storagePath, buffer, "application/pdf");
+          if (!uploadedToCloud && process.env.NODE_ENV !== "production") {
+            const diskDir = path.join(UPLOADS_DIR, firmId, entity.id);
+            fs.mkdirSync(diskDir, { recursive: true });
+            fs.writeFileSync(path.join(diskDir, path.basename(storagePath)), buffer);
+          }
         }
 
         const docIns = await pool.query(
@@ -215,9 +226,12 @@ export async function POST(req: NextRequest) {
       const buffer = Buffer.from(fileContentBase64, "base64");
       fileSizeBytes = buffer.length;
       storagePath = `${firmId}/${entity.id}/${Date.now()}_${safeBaseName}`;
-      const diskDir = path.join(UPLOADS_DIR, firmId, entity.id);
-      fs.mkdirSync(diskDir, { recursive: true });
-      fs.writeFileSync(path.join(diskDir, path.basename(storagePath)), buffer);
+      const uploadedToCloud = await uploadToClientDocumentsBucket(storagePath, buffer, "application/pdf");
+      if (!uploadedToCloud && process.env.NODE_ENV !== "production") {
+        const diskDir = path.join(UPLOADS_DIR, firmId, entity.id);
+        fs.mkdirSync(diskDir, { recursive: true });
+        fs.writeFileSync(path.join(diskDir, path.basename(storagePath)), buffer);
+      }
     }
 
     const docCategory = VALID_DOC_CATEGORIES.includes(category) ? category : "BANK_STATEMENT";

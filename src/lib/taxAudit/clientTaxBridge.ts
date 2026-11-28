@@ -5,6 +5,14 @@
 // Scoped strictly by (clientId, assessmentYear) with zero dummy data.
 // ============================================================================
 
+import type {
+  AuditOverrideLogEntry,
+  CanonicalLedgerEntry,
+  FilingVersionState,
+  PriorYearCarryForward,
+} from "./canonicalLedger";
+import { recomputeClientTaxGraph, type TaxGraphOutput } from "./taxGraphEngine";
+
 export interface ClientTaxBridgePayload {
   clientId: string;
   assessmentYear: string;
@@ -15,6 +23,7 @@ export interface ClientTaxBridgePayload {
   netProfitPerBooks?: number;
   penaltyDisallowance37?: number;
   negativeCashCount?: number;
+  schedule3Ledgers?: any[];
   // From Bank Statement Parser (40A(3) & 269SS/T)
   bankSyncedAt?: string;
   bankCashOver10k40A3?: number;
@@ -31,13 +40,49 @@ export interface ClientTaxBridgePayload {
   aisStcg111A?: number;
   aisLtcg112A?: number;
   aisUnreportedRiskTotal?: number;
+  aisRecords?: any[];
+  // From TDS & TRACES
+  tdsSyncedAt?: string;
+  tdsChallans?: any[];
+  tdsDeductees?: any[];
+  tracesDefaults?: any[];
   // From Form 3CD
   form3cdSyncedAt?: string;
   form3cdTotalDisallowances?: number;
-  // From ITR
+  form3cdStatus?: "NOT_STARTED" | "IN_PROGRESS" | "FINALIZED";
+  form3cdClauses?: any[];
+  form3cdIcds?: any;
+  form3cdClause26?: any;
+  form3cdClause32?: any;
+  // From ITR & Direct Tax Schedules
   itrSyncedAt?: string;
+  itrFormType?: string;
   itrTotalIncome?: number;
   itrNetPayableOrRefund?: number;
+  regimeChoice?: string;
+  regimeTaxSavings?: number;
+  depreciationBlocks?: any[];
+  capitalGainsTxns?: any[];
+  form10ieaRecord?: any;
+  foreignAssets?: any[];
+  vdaTransactions?: any[];
+  // Advance Tax & Challan 280
+  advanceTaxQ1Paid?: number;
+  advanceTaxQ2Paid?: number;
+  advanceTaxQ3Paid?: number;
+  advanceTaxQ4Paid?: number;
+  selfAssessmentTaxPaid?: number;
+  // Engagement Letters (SA 210)
+  engagementLetters?: any[];
+  // Canonical Ledger, Prior-Year Lock, DAG & SQC-1 Governance
+  versionState?: FilingVersionState;
+  priorYearCarryForward?: PriorYearCarryForward;
+  canonicalLedger?: CanonicalLedgerEntry[];
+  graphOutput?: TaxGraphOutput;
+  auditOverrides?: AuditOverrideLogEntry[];
+  clientSignedOffAt?: string;
+  udinNumber?: string;
+  udinLoggedAt?: string;
 }
 
 const BRIDGE_STORAGE_PREFIX = "bt_tax_bridge_v1::";
@@ -66,11 +111,15 @@ export function writeClientTaxBridge(
   patch: Partial<ClientTaxBridgePayload>
 ): ClientTaxBridgePayload {
   const existing = readClientTaxBridge(clientId, ay);
-  const next: ClientTaxBridgePayload = {
+  const merged: ClientTaxBridgePayload = {
     ...existing,
     ...patch,
     clientId,
     assessmentYear: ay,
+  };
+  const next: ClientTaxBridgePayload = {
+    ...merged,
+    graphOutput: recomputeClientTaxGraph(merged),
   };
   if (typeof window !== "undefined" && clientId) {
     try {
@@ -113,4 +162,36 @@ export async function syncClientTaxBridgeFromServer(
     }
   } catch {}
   return local;
+}
+
+export function logTaxAuditOverride(
+  clientId: string,
+  ay: string,
+  entityName: string,
+  entry: Omit<AuditOverrideLogEntry, "id" | "timestamp">
+): void {
+  const existing = readClientTaxBridge(clientId, ay);
+  const fullEntry: AuditOverrideLogEntry = {
+    ...entry,
+    id: `ovr-${Date.now()}`,
+    timestamp: new Date().toISOString(),
+  };
+  const prevLogs = Array.isArray(existing.auditOverrides) ? existing.auditOverrides : [];
+  writeClientTaxBridge(clientId, ay, {
+    auditOverrides: [fullEntry, ...prevLogs].slice(0, 100),
+  });
+  if (typeof window !== "undefined") {
+    fetch("/api/audit-trail", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        entityId: clientId,
+        entityName,
+        action: `TAX_OVERRIDE_${entry.module}`,
+        details: `${entry.field}: ${entry.oldValue} -> ${entry.newValue} (${entry.reason || "Manual Review"})`,
+        category: "TAX_AUDIT",
+      }),
+    }).catch(() => {});
+  }
 }

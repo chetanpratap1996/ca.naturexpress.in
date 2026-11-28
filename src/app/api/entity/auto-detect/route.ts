@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { lookupGstin } from "@/lib/gst/gstinApiClient";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
 import { parseCinStrict } from "@/lib/intelligence/registry/mcaEngine";
+import { enforceApiRole } from "@/lib/auth/serverAuth";
 
 export interface EntityAutoDetectPayload {
   gstin?: string;
@@ -82,6 +83,9 @@ function inferGstFilingFrequency(taxpayerType: string, turnoverHint?: string): "
 }
 
 export async function POST(request: NextRequest) {
+  const { errorResponse } = await enforceApiRole(request, ["PARTNER", "ARTICLE", "TEAM"]);
+  if (errorResponse) return errorResponse;
+
   let body: EntityAutoDetectPayload;
   try {
     body = await request.json();

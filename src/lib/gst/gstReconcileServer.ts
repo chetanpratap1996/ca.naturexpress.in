@@ -1,6 +1,17 @@
 import { getPostgresPool } from "@/lib/server/postgres";
 import { listWorkspaceRecords, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
-import { lookupGstReturns } from "@/lib/gst/gstinApiClient";
+import {
+  lookupFilingPreference,
+  lookupGstReturns,
+  normalizeGstPeriod,
+  normalizeGstReturnRecords,
+} from "@/lib/gst/gstinApiClient";
+import {
+  getGstApiCache,
+  GST_CACHE_TTL,
+  recordGstApiCredits,
+  setGstApiCache,
+} from "@/lib/gst/gstApiCache";
 import {
   buildGstTaskTitle,
   canonicalizeReturnKind,
@@ -15,34 +26,16 @@ import {
 } from "@/lib/gst/gstComplianceEngine";
 import { GstinRecordItem } from "@/lib/types";
 
-const MONTH_MAP: Record<string, string> = {
-  "01": "January", "02": "February", "03": "March", "04": "April",
-  "05": "May", "06": "June", "07": "July", "08": "August",
-  "09": "September", "10": "October", "11": "November", "12": "December",
-};
-
 export function normalizeGstnPeriodToLabel(rawPeriod: string): string {
-  const s = (rawPeriod || "").trim();
-  const mmyyyy = s.match(/^(\d{2})(\d{4})$/);
-  if (mmyyyy && MONTH_MAP[mmyyyy[1]]) {
-    return `${MONTH_MAP[mmyyyy[1]]} ${mmyyyy[2]}`;
-  }
-  return s;
-}
-
-function mapRawReturnType(rt: string): "GSTR1" | "GSTR3B" | "CMP08" | "GSTR9" | "OTHER" {
-  const u = (rt || "").toUpperCase();
-  if (u.includes("CMP") || u.includes("08")) return "CMP08";
-  if (u.includes("9")) return "GSTR9";
-  if (u.includes("3B")) return "GSTR3B";
-  if (u.includes("1") || u.includes("IFF")) return "GSTR1";
-  return "OTHER";
+  return normalizeGstPeriod(rawPeriod).periodLabel;
 }
 
 export interface ReconcileGstinsResult {
   syncedGstins: number;
   updatedTasks: number;
   createdBacklogTasks: number;
+  creditsRemaining?: number | null;
+  cacheHits?: number;
   errors: string[];
 }
 
@@ -52,10 +45,13 @@ export async function reconcileGstinsWithPortal(params: {
   entityId?: string;
   targetGstin?: string;
   maxGstins?: number;
+  forceRefresh?: boolean;
 }): Promise<ReconcileGstinsResult> {
-  const { firmId, entityId, targetGstin, maxGstins = 250 } = params;
+  const { firmId, entityId, targetGstin, maxGstins = 250, forceRefresh = false } = params;
   const now = new Date();
-  const fy = params.fy || getCurrentIndianFy(now);
+  const currentFy = getCurrentIndianFy(now);
+  const fy = params.fy || currentFy;
+  const isCurrentFy = fy === currentFy;
   const activeCycle = resolveActiveGstCycle(now);
   const cleanTargetGstin = targetGstin ? targetGstin.trim().toUpperCase() : "";
   const pool = getPostgresPool();
@@ -136,6 +132,8 @@ export async function reconcileGstinsWithPortal(params: {
   let syncedGstins = 0;
   let updatedTasks = 0;
   let createdBacklogTasks = 0;
+  let cacheHits = 0;
+  let latestCreditsRemaining: number | null = null;
   const errors: string[] = [];
 
   const cappedTargets = targets.slice(0, maxGstins);
@@ -144,13 +142,34 @@ export async function reconcileGstinsWithPortal(params: {
   for (let b = 0; b < cappedTargets.length; b += BATCH_SIZE) {
     const batch = cappedTargets.slice(b, b + BATCH_SIZE);
     const batchResults = await Promise.all(
-      batch.map(async (tgt) => ({
-        tgt,
-        retRes: await lookupGstReturns(tgt.record.gstin, fy).catch((e: any) => ({
+      batch.map(async (tgt) => {
+        const cacheKey = `RETURNS:${tgt.record.gstin}:${fy}`;
+        if (!forceRefresh) {
+          const cached = await getGstApiCache<any>(firmId, cacheKey);
+          if (cached?.data) {
+            cacheHits++;
+            return { tgt, retRes: cached.data };
+          }
+        }
+        const liveRes = await lookupGstReturns(tgt.record.gstin, fy).catch((e: any) => ({
           success: false,
           error: e?.message || "Lookup failed",
-        })),
-      }))
+        }));
+        if (liveRes?.success) {
+          await setGstApiCache(
+            firmId,
+            cacheKey,
+            liveRes,
+            isCurrentFy ? GST_CACHE_TTL.CURRENT_FY_MS : GST_CACHE_TTL.PAST_FY_MS,
+            tgt.entityId
+          );
+          if (typeof liveRes.creditsRemaining === "number") {
+            latestCreditsRemaining = liveRes.creditsRemaining;
+            await recordGstApiCredits(firmId, liveRes.creditsRemaining);
+          }
+        }
+        return { tgt, retRes: liveRes };
+      })
     );
 
     for (const { tgt, retRes } of batchResults) {
@@ -159,18 +178,39 @@ export async function reconcileGstinsWithPortal(params: {
         continue;
       }
       syncedGstins++;
-      const returnsList: any[] = retRes.returns || retRes.data?.returns || retRes.EFiledlist || [];
+
+      // Auto-sync QRMP vs Monthly filing preference for Regular taxpayers (cached 24h)
+      if (tgt.record.registrationType !== "COMPOSITION") {
+        const prefKey = `PREF:${tgt.record.gstin}:${fy}`;
+        let prefRes = forceRefresh ? null : (await getGstApiCache<any>(firmId, prefKey))?.data;
+        if (!prefRes) {
+          prefRes = await lookupFilingPreference(tgt.record.gstin, fy).catch(() => null);
+          if (prefRes?.success) {
+            await setGstApiCache(firmId, prefKey, prefRes, GST_CACHE_TTL.PREFERENCE_MS, tgt.entityId);
+            if (typeof prefRes.creditsRemaining === "number") {
+              latestCreditsRemaining = prefRes.creditsRemaining;
+              await recordGstApiCredits(firmId, prefRes.creditsRemaining);
+            }
+          }
+        }
+        if (prefRes?.success && prefRes.filingFrequency) {
+          tgt.record.filingFrequency = prefRes.filingFrequency;
+        }
+      }
+
+      const normalizedList = Array.isArray(retRes.normalizedReturns)
+        ? retRes.normalizedReturns
+        : normalizeGstReturnRecords(retRes);
 
       const filedMap = new Map<string, { arn: string; dof: string; periodLabel: string; kind: string }>();
-      for (const r of returnsList) {
-        const rKind = mapRawReturnType(String(r.returnType || r.rtntype || ""));
-        const rStatus = String(r.filingStatus || r.status || "").toUpperCase();
-        if (!rStatus.includes("FILED") || rKind === "OTHER") continue;
+      for (const r of normalizedList) {
+        if (!r.isFiled || r.canonicalKind === "OTHER") continue;
 
-        const periodRaw = String(r.returnPeriod || r.ret_prd || "");
-        const periodLabel = normalizeGstnPeriodToLabel(periodRaw);
-        const arn = String(r.arn || "").trim();
-        const dof = String(r.filingDate || r.dof || "").trim();
+        const rKind = r.canonicalKind;
+        const periodRaw = r.returnPeriod;
+        const periodLabel = r.periodLabel;
+        const arn = r.arn;
+        const dof = r.filingDate;
 
         filedMap.set(`${rKind}::${periodLabel.toLowerCase()}`, { arn, dof, periodLabel, kind: rKind });
 
@@ -305,6 +345,13 @@ export async function reconcileGstinsWithPortal(params: {
         return hg && hg !== tgt.record.gstin;
       });
       const mergedHist = [...otherGstinHist, ...newHistoryItems];
+      const updatedRecs = Array.isArray(existingProf.gstinRecords)
+        ? existingProf.gstinRecords.map((r: any) =>
+            String(r.gstin || "").trim().toUpperCase() === tgt.record.gstin
+              ? { ...r, filingFrequency: tgt.record.filingFrequency }
+              : r
+          )
+        : existingProf.gstinRecords;
       await upsertWorkspaceRecord({
         firmId,
         entityId: tgt.entityId,
@@ -314,12 +361,25 @@ export async function reconcileGstinsWithPortal(params: {
         payload: {
           ...existingProf,
           entityId: tgt.entityId,
+          ...(updatedRecs ? { gstinRecords: updatedRecs } : {}),
           gstHistory: mergedHist,
         },
       });
-      profileMap.set(tgt.entityId, { ...existingProf, entityId: tgt.entityId, gstHistory: mergedHist });
+      profileMap.set(tgt.entityId, {
+        ...existingProf,
+        entityId: tgt.entityId,
+        ...(updatedRecs ? { gstinRecords: updatedRecs } : {}),
+        gstHistory: mergedHist,
+      });
     }
   }
 
-  return { syncedGstins, updatedTasks, createdBacklogTasks, errors };
+  return {
+    syncedGstins,
+    updatedTasks,
+    createdBacklogTasks,
+    creditsRemaining: latestCreditsRemaining,
+    cacheHits,
+    errors,
+  };
 }

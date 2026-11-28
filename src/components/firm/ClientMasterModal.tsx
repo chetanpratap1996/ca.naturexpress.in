@@ -767,7 +767,8 @@ export const ClientMasterModal: React.FC<ClientMasterModalProps> = ({
     const cinParsed = cleanCinVal ? parseCinStrict(cleanCinVal) : null;
     const parsedTurnover = parseFloat(turnoverCr);
     const resolvedTurnover = Number.isFinite(parsedTurnover) && parsedTurnover >= 0 ? parsedTurnover : 0;
-    const resolvedDigitalPct = Math.min(100, Math.max(0, parseFloat(digitalTxnPct) || 95));
+    const parsedDigital = digitalTxnPct.trim() ? parseFloat(digitalTxnPct) : NaN;
+    const resolvedDigitalPct = Number.isFinite(parsedDigital) ? Math.min(100, Math.max(0, parsedDigital)) : undefined;
 
     const builtGstins: GstinRecordItem[] = [];
     if (gstinClean) {
@@ -1405,10 +1406,14 @@ export const ClientMasterModal: React.FC<ClientMasterModalProps> = ({
                             Signatory: <strong className="text-slate-800">{director}</strong> ({phone})
                           </span>
                           <span>&bull;</span>
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1 group/pin">
                             PIN:{" "}
-                            <strong className="font-mono text-emerald-800 font-extrabold bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                              {pin}
+                            <strong
+                              className="font-mono text-emerald-800 font-extrabold bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded select-none"
+                              title="Hover to reveal PIN"
+                            >
+                              <span className="group-hover/pin:hidden">••••</span>
+                              <span className="hidden group-hover/pin:inline">{pin}</span>
                             </strong>
                             <button
                               onClick={(e) => handleCopyPin(client, e)}

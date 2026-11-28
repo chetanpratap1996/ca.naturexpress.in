@@ -44,6 +44,8 @@ import {
 } from "@/lib/whatsapp/templates";
 import { resolveClientBankPasswords, TOP_15_INDIAN_BANKS } from "@/lib/bankOcr/bankProfiles";
 import { formatCurrencyINR } from "@/lib/utils";
+import { useTaxoData } from "@/lib/hooks/useTaxoData";
+import { useClientContext } from "@/lib/context/ClientContext";
 
 interface WhatsAppAiWorkbenchProps {
   clients: ClientEntity[];
@@ -58,14 +60,18 @@ export function WhatsAppAiWorkbench({
   initialVaults = [],
   onTaskUpdated,
 }: WhatsAppAiWorkbenchProps) {
-  const [selectedEntityId, setSelectedEntityId] = useState<string>(() => clients[0]?.id || "");
+  const { tasks, invoices } = useTaxoData();
+  const { selectedClient: globalSelectedClient } = useClientContext();
+  const [selectedEntityId, setSelectedEntityId] = useState<string>(() => globalSelectedClient?.id || clients[0]?.id || "");
   const [activeStatementIndex, setActiveStatementIndex] = useState<number>(0);
 
   React.useEffect(() => {
-    if (clients.length > 0 && (!selectedEntityId || selectedEntityId === "CLI-001" || !clients.some(c => c.id === selectedEntityId))) {
+    if (globalSelectedClient?.id && clients.some(c => c.id === globalSelectedClient.id)) {
+      setSelectedEntityId(globalSelectedClient.id);
+    } else if (clients.length > 0 && (!selectedEntityId || !clients.some(c => c.id === selectedEntityId))) {
       setSelectedEntityId(clients[0].id);
     }
-  }, [clients, selectedEntityId]);
+  }, [clients, selectedEntityId, globalSelectedClient]);
 
   const [mobileView, setMobileView] = useState<"chat" | "statement">("chat");
   const [selectedTemplate, setSelectedTemplate] = useState<StatutoryTemplateId>("DOC_CHASE_TIER2");
@@ -130,73 +136,83 @@ export function WhatsAppAiWorkbench({
     return resolveClientBankPasswords(selectedClient, "HDFC_BANK");
   }, [selectedClient]);
 
-  // Compute Active Template Message
+  const clientPendingTask = useMemo(() => {
+    if (!selectedClient) return null;
+    return tasks.find(
+      (t) => t.entityId === selectedClient.id && t.status !== "FILED_AND_COMPLETED"
+    ) || null;
+  }, [tasks, selectedClient]);
+
+  const clientUnpaidInvoice = useMemo(() => {
+    if (!selectedClient) return null;
+    return invoices.find(
+      (inv) => inv.entityId === selectedClient.id && inv.status !== "PAID"
+    ) || null;
+  }, [invoices, selectedClient]);
+
+  // Compute Active Template Message from Real Client, Task & Invoice Data
   const activeMessage = useMemo(() => {
     if (!selectedClient) {
       return {
         subject: "Statutory Notice",
-        body: "Statutory compliance reminder from GPA & Co.",
+        body: "Select a client to compose a statutory WhatsApp message.",
         tier: "GENTLE" as const
       };
     }
 
+    const dueMs = clientPendingTask?.dueDate ? new Date(clientPendingTask.dueDate).getTime() - Date.now() : 0;
+    const daysRemaining = clientPendingTask?.dueDate ? Math.max(0, Math.ceil(dueMs / 86400000)) : 0;
+
     return buildStatutoryWhatsAppMessage(selectedTemplate, {
       clientName: selectedClient.name,
-      firmName: "GPA & Co., Chartered Accountants & Brains & Taxes",
-      serviceName: "GSTR-3B & Monthly Compliance",
-      period: "October 2026",
-      deadline: "20th November 2026",
-      daysRemaining: 1,
-      taxPayable: selectedClient.penaltyRiskAccrued ? Math.max(selectedClient.penaltyRiskAccrued * 10, 85000) : 114500,
-      lateFeePerDay: 50,
-      accumulatedLateFee: selectedClient.penaltyRiskAccrued || 2000,
+      firmName: "GPA & Co., Chartered Accountants",
+      serviceName: clientPendingTask?.title || "Statutory Compliance",
+      period: clientPendingTask?.period || "Current Period",
+      deadline: clientPendingTask?.dueDate || "Upcoming Due Date",
+      daysRemaining,
+      taxPayable: clientPendingTask?.penaltyRisk || 0,
+      lateFeePerDay: clientPendingTask?.accruingDailyPenalty || 50,
+      accumulatedLateFee: selectedClient.penaltyRiskAccrued || 0,
       firmUpiVpa: "ca.firm@icici",
-      portalUrl: "https://ca.naturexpress.in/",
-      partnerInCharge: selectedClient.partnerInCharge || "CA Gunjan Jain",
-      vendorName: "Precision Metal Castings Ltd",
-      invoiceNo: "INV-2026-8812",
-      invoiceAmount: 240000
+      portalUrl: typeof window !== "undefined" ? window.location.origin : "",
+      partnerInCharge: selectedClient.partnerInCharge || "Managing Partner",
+      vendorName: selectedClient.name,
+      invoiceNo: clientUnpaidInvoice?.invoiceNo || "—",
+      invoiceAmount: clientUnpaidInvoice?.amount || 0,
     });
-  }, [selectedTemplate, selectedClient]);
+  }, [selectedTemplate, selectedClient, clientPendingTask, clientUnpaidInvoice]);
 
-  // Simulated WhatsApp conversation history
-  const [chatMessages, setChatMessages] = useState([
-    {
-      id: "MSG-1",
-      sender: "BOT" as const,
-      text: `Hello ${selectedClient?.primaryContact?.name || "Client Promoter"} ji, greetings from GPA & Co., Chartered Accountants.\n\nStatutory filing deadline for GSTR-3B is approaching. Please provide HDFC Bank statements for the period to avoid Section 47 late fees.`,
-      time: "22-Oct, 10:15 AM",
-      status: "READ"
-    },
-    {
-      id: "MSG-2",
-      sender: "CLIENT" as const,
-      text: "Yes, sending statement now. It is password protected.",
-      time: "24-Oct, 02:20 PM",
-      status: "DELIVERED"
-    },
-    {
-      id: "MSG-3",
-      sender: "CLIENT" as const,
-      text: "📄 HDFC_Current_A_c_Statement_Oct2026.pdf (Encrypted)",
-      attachment: true,
-      time: "24-Oct, 02:21 PM",
-      status: "RECEIVED"
-    },
-    {
-      id: "MSG-4",
-      sender: "BOT" as const,
-      text: `✅ Document Received & Auto-Decrypted via Entity DNA!\n\nUnlocked using Company PAN (${selectedClient?.pan || "Registered PAN"}). 8 transactions extracted & mapped to GST/TDS ledgers. Task advanced to In-Preparation.`,
-      time: "24-Oct, 02:22 PM",
-      status: "SENT"
-    }
-  ]);
+  // Live session message log (no fake pre-seeded chat)
+  const [chatMessages, setChatMessages] = useState<Array<{
+    id: string;
+    sender: "BOT" | "CLIENT";
+    text: string;
+    attachment?: boolean;
+    time: string;
+    status: string;
+  }>>([]);
+
+  const logWaDispatch = (channel: string, bodyText: string) => {
+    if (!selectedClient) return;
+    fetch("/api/audit-trail", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entityId: selectedClient.id,
+        entityName: selectedClient.name,
+        action: `WhatsApp Dispatched (${channel})`,
+        category: "COMMUNICATION",
+        details: bodyText.slice(0, 240),
+      }),
+    }).catch(() => {});
+  };
 
   // Dispatch message via 1-Tap wa.me
   const handleDispatchWaMe = () => {
     const phone = selectedClient?.primaryContact?.phone || (selectedClient as any)?.phone || "9820044101";
     const url = generateWhatsAppUrl(phone, activeMessage.body);
     window.open(url, "_blank");
+    logWaDispatch("1-Tap wa.me", activeMessage.body);
 
     setChatMessages((prev) => [
       ...prev,
@@ -254,6 +270,8 @@ export function WhatsAppAiWorkbench({
   // Custom text input dispatch
   const handleSendCustomMessage = () => {
     if (!customChatInput.trim()) return;
+    const msg = customChatInput.trim();
+    logWaDispatch("Custom", msg);
     setChatMessages((prev) => [
       ...prev,
       {
@@ -270,24 +288,23 @@ export function WhatsAppAiWorkbench({
     setTimeout(() => setSuccessToast(null), 4000);
   };
 
-  // 1-Click Batch Chaser across all clients
+  // 1-Click Batch Chaser: evaluate real clients with DOCUMENTS_AWAITED tasks
   const handleBatchChaseAll = async () => {
     setIsBatchChasing(true);
-    let count = 0;
-
-    for (const c of clients) {
-      count++;
-    }
-
-    setTimeout(() => {
-      setIsBatchChasing(false);
-      toast.success(
-        "Batch Chaser Completed",
-        `Prepared automated statutory requisitions for ${count} clients. Overdue late fee alerts ready for dispatch.`
+    try {
+      const pendingEntityIds = new Set(
+        tasks.filter((t) => t.status === "DOCUMENTS_AWAITED").map((t) => t.entityId)
       );
-      setSuccessToast(`Batch Chaser complete: Evaluated ${count} client accounts.`);
+      const targets = clients.filter((c) => pendingEntityIds.has(c.id));
+      toast.success(
+        "Batch Evaluation Complete",
+        `${targets.length} client(s) currently have pending DOCUMENTS_AWAITED tasks.`
+      );
+      setSuccessToast(`Evaluated ${clients.length} clients: ${targets.length} require document follow-up.`);
       setTimeout(() => setSuccessToast(null), 5000);
-    }, 1200);
+    } finally {
+      setIsBatchChasing(false);
+    }
   };
 
   // Simulate Inbound PDF via Webhook & Auto-Advancement

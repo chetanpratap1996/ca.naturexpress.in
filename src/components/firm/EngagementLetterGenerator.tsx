@@ -32,63 +32,11 @@ import { useClientContext } from "@/lib/context/ClientContext";
 import { UniversalClientSelector } from "@/components/shared/UniversalClientSelector";
 import { ClientGateEmptyState } from "@/components/shared/ClientGateEmptyState";
 
-const DEFAULT_REALISTIC_ENGAGEMENTS: EngagementRecord[] = [
-  {
-    id: "eng-1",
-    refNo: "GPA/ENG/2026/042",
-    clientId: "ddd33056-b6dc-46ca-b145-cd111045aff7",
-    clientName: "Pratwi Solutions Private Limited",
-    clientPan: "AANCP9915B",
-    clientGstin: "09AANCP9915B1Z4",
-    groupName: "Direct Practice Clients",
-    scopeType: "TAX_AUDIT_44AB",
-    scopeTitle: "Tax Audit under Section 44AB of the Income Tax Act, 1961 (Form 3CA/3CB and Form 3CD)",
-    financialYear: "FY 2025-26 (AY 2026-27)",
-    professionalFee: 45000,
-    status: "COUNTERSIGNED_VALID",
-    issueDate: "2026-10-10",
-    acceptedDate: "2026-10-12 14:22:05 IST",
-    signatoryName: "Chetan Pratap Singh",
-    signatoryDesignation: "Managing Director",
-    signatoryIp: "103.21.144.18 (Noida, Uttar Pradesh)"
-  },
-  {
-    id: "eng-2",
-    refNo: "GPA/ENG/2026/038",
-    clientId: "ddd33056-b6dc-46ca-b145-cd111045aff7",
-    clientName: "Pratwi Solutions Private Limited",
-    clientPan: "AANCP9915B",
-    clientGstin: "09AANCP9915B1Z4",
-    groupName: "Direct Practice Clients",
-    scopeType: "STATUTORY_AUDIT_COMPANIES_ACT",
-    scopeTitle: "Statutory Audit of Financial Statements under Section 139 of the Companies Act, 2013 & CARO 2020",
-    financialYear: "FY 2025-26 (AY 2026-27)",
-    professionalFee: 65000,
-    status: "COUNTERSIGNED_VALID",
-    issueDate: "2026-09-15",
-    acceptedDate: "2026-09-18 11:05:40 IST",
-    signatoryName: "Chetan Pratap Singh",
-    signatoryDesignation: "Managing Director",
-    signatoryIp: "103.21.144.18 (Noida, Uttar Pradesh)"
-  },
-  {
-    id: "eng-3",
-    refNo: "GPA/ENG/2026/049",
-    clientId: "ddd33056-b6dc-46ca-b145-cd111045aff7",
-    clientName: "Pratwi Solutions Private Limited",
-    clientPan: "AANCP9915B",
-    clientGstin: "09AANCP9915B1Z4",
-    groupName: "Direct Practice Clients",
-    scopeType: "GST_RETAINER",
-    scopeTitle: "GST Compliance Retainer, GSTR-2B vs Books Reconciliation & GSTR-9/9C Audit",
-    financialYear: "FY 2026-27",
-    professionalFee: 36000,
-    status: "AWAITING_CLIENT_ACCEPTANCE",
-    issueDate: "2026-11-05",
-    signatoryName: "Chetan Pratap Singh",
-    signatoryDesignation: "Managing Director"
-  }
-];
+import {
+  readClientTaxBridge,
+  syncClientTaxBridgeFromServer,
+  writeClientTaxBridge,
+} from "@/lib/taxAudit/clientTaxBridge";
 
 interface EngagementLetterGeneratorProps {
   clients?: ClientEntity[];
@@ -103,6 +51,24 @@ export const EngagementLetterGenerator: React.FC<EngagementLetterGeneratorProps>
   const [engagements, setEngagements] = useState<EngagementRecord[]>([]);
   const [activeTab, setActiveTab] = useState<"PREVIEW" | "REGISTER">("PREVIEW");
   const [selectedEngagementId, setSelectedEngagementId] = useState<string>("");
+
+  React.useEffect(() => {
+    if (!selectedClient || isFirmWideView) {
+      setEngagements([]);
+      return;
+    }
+    const local = readClientTaxBridge(selectedClient.id, selectedAy);
+    if (Array.isArray(local.engagementLetters)) {
+      setEngagements(local.engagementLetters);
+    } else {
+      setEngagements([]);
+    }
+    syncClientTaxBridgeFromServer(selectedClient.id, selectedAy).then((b) => {
+      if (Array.isArray(b.engagementLetters)) {
+        setEngagements(b.engagementLetters);
+      }
+    });
+  }, [selectedClient, isFirmWideView, selectedAy]);
 
   // Modals
   const [acceptanceRecord, setAcceptanceRecord] = useState<EngagementRecord | null>(null);
@@ -164,14 +130,26 @@ export const EngagementLetterGenerator: React.FC<EngagementLetterGeneratorProps>
   };
 
   const handleCreateEngagement = (newRec: EngagementRecord, sendWhatsApp: boolean) => {
-    setEngagements(prev => [newRec, ...prev]);
+    setEngagements(prev => {
+      const next = [newRec, ...prev];
+      if (selectedClient?.id) {
+        writeClientTaxBridge(selectedClient.id, selectedAy, { engagementLetters: next });
+      }
+      return next;
+    });
     setSelectedEngagementId(newRec.id);
     setActiveTab("PREVIEW");
     toast.success("Engagement Created", `Generated SA 210 letter for ${newRec.clientName}.`);
   };
 
   const handleAcceptanceComplete = (updated: EngagementRecord) => {
-    setEngagements(prev => prev.map(e => e.id === updated.id ? updated : e));
+    setEngagements(prev => {
+      const next = prev.map(e => e.id === updated.id ? updated : e);
+      if (selectedClient?.id) {
+        writeClientTaxBridge(selectedClient.id, selectedAy, { engagementLetters: next });
+      }
+      return next;
+    });
   };
 
   const handleExportRegister = () => {

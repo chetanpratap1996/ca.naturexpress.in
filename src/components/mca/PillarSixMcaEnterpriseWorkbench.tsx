@@ -22,24 +22,20 @@ import {
 import { 
   Dpt3DepositEngine, 
   Dpt3LiabilityItem, 
-  Dpt3FilingSummary, 
-  SAMPLE_DPT3_LIABILITIES 
+  Dpt3FilingSummary
 } from '@/lib/mca/dpt3DepositEngine';
 import { 
   Msme1HalfYearlyEngine, 
   Msme1SupplierDueRecord, 
-  Msme1FilingSummary, 
-  SAMPLE_MSME1_RECORDS 
+  Msme1FilingSummary
 } from '@/lib/mca/msme1HalfYearlyEngine';
 import { 
   Dir3KycGuardianEngine, 
-  DirectorKycItem, 
-  SAMPLE_DIRECTOR_KYC_DATA 
+  DirectorKycItem
 } from '@/lib/mca/dir3KycGuardianEngine';
 import { 
   MinuteBookGeneratorEngine, 
-  MinuteBookMeetingItem, 
-  SAMPLE_MEETINGS_DATA 
+  MinuteBookMeetingItem
 } from '@/lib/mca/minuteBookGeneratorEngine';
 import { 
   Ben2SboDetectorEngine, 
@@ -81,7 +77,8 @@ export function PillarSixMcaEnterpriseWorkbench() {
 
   // Sub-Engine 3: Director KYC State
   const [directors, setDirectors] = useState<DirectorKycItem[]>([]);
-  const kycTelemetry = Dir3KycGuardianEngine.evaluateDirectorKyc(directors, '2026-11-20');
+  const todayIso = new Date().toISOString().split('T')[0];
+  const kycTelemetry = Dir3KycGuardianEngine.evaluateDirectorKyc(directors, todayIso);
 
   // Sub-Engine 4: Secretarial Minutes & SS-1/SS-2 State
   const [meetings, setMeetings] = useState<MinuteBookMeetingItem[]>([]);
@@ -90,6 +87,148 @@ export function PillarSixMcaEnterpriseWorkbench() {
   // Sub-Engine 5: Form BEN-2 SBO State
   const [shareholders, setShareholders] = useState<ShareholderTierNode[]>([]);
   const detectedSbos: SignificantBeneficialOwnerItem[] = Ben2SboDetectorEngine.detectSignificantBeneficialOwners(shareholders);
+
+  // Quick-add DPT-3 state
+  const [dptParty, setDptParty] = useState('');
+  const [dptCategory, setDptCategory] = useState<Dpt3LiabilityItem['category']>('DIRECTOR_LOAN_EXEMPT');
+  const [dptAmount, setDptAmount] = useState('');
+  const [isSyncingMsme, setIsSyncingMsme] = useState(false);
+
+  const persistMcaRecord = async (recordType: string, payload: any) => {
+    if (!selectedClient) return;
+    await fetch('/api/governance/records', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ recordType, entityId: selectedClient.id, payload }),
+    });
+  };
+
+  const handleAddDpt3Item = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dptParty.trim() || !dptAmount) return;
+    const amt = Number(dptAmount) || 0;
+    const isDeemed = dptCategory === 'CUSTOMER_ADVANCE_BEYOND_365D' || dptCategory === 'PUBLIC_DEPOSIT';
+    const newItem: Dpt3LiabilityItem = {
+      id: `dpt3-${Date.now()}`,
+      partyName: dptParty.trim(),
+      panOrCin: '',
+      category: dptCategory,
+      openingBalance: 0,
+      amountReceivedDuringYear: amt,
+      amountRepaidDuringYear: 0,
+      closingBalance: amt,
+      isDeemedDeposit: isDeemed,
+      directorDeclarationObtained: dptCategory === 'DIRECTOR_LOAN_EXEMPT',
+      statutoryAuditVerificationStatus: 'VERIFIED_GENUINE',
+    };
+    setDpt3Items(prev => [newItem, ...prev]);
+    await persistMcaRecord('MCA_DPT3_RECORD', newItem);
+    setDptParty('');
+    setDptAmount('');
+    toast.success('DPT-3 Record Saved', `Added ${newItem.partyName} to Form DPT-3 register.`);
+  };
+
+  const handleSyncMsmeFrom43Bh = async () => {
+    if (!selectedClient) return;
+    setIsSyncingMsme(true);
+    try {
+      const res = await fetch(`/api/governance/records?recordType=MSME_43BH_RECORD&entityId=${encodeURIComponent(selectedClient.id)}`, {
+        credentials: 'include',
+      });
+      const data = await res.json();
+      const recs = Array.isArray(data?.records) ? data.records : [];
+      const overdue = recs.filter((r: any) => r.disallowedUnder43Bh);
+      if (overdue.length === 0) {
+        toast.info('No Overdue 43B(h) Records', 'Zero disallowed MSME invoices found in Tax Audit / Peer Review.');
+        return;
+      }
+      const mapped: Msme1SupplierDueRecord[] = overdue.map((r: any) => {
+        const dueMs = new Date(r.paymentDueDate || Date.now()).getTime();
+        const delayDays = Math.max(46, Math.ceil((Date.now() - dueMs) / 86400000));
+        return {
+          id: `msme1-${r.id}`,
+          supplierName: r.vendorName,
+          udyamRegistrationNumber: r.udyamRegistrationNo || '',
+          enterpriseCategory: r.vendorCategory === 'SMALL' ? 'SMALL' : 'MICRO',
+          invoiceNumber: r.invoiceNumber,
+          invoiceDate: r.invoiceDate,
+          statutoryDueDate: r.paymentDueDate,
+          amountDueInr: Number(r.amount || 0),
+          delayDaysPast45Days: delayDays,
+          reasonForDelay: 'Pending payment beyond 45-day MSMED Act limit (synced from Sec 43B(h)).',
+          isReportableInMsme1: true,
+          interestExposedInr: Number(r.interestUnderMsmedAct || 0),
+        };
+      });
+      setMsme1Items(mapped);
+      for (const m of mapped) {
+        await persistMcaRecord('MCA_MSME1_RECORD', m);
+      }
+      toast.success('Synced to Form MSME-1', `Imported ${mapped.length} overdue MSME supplier(s) from Sec 43B(h).`);
+    } catch {
+      toast.error('Sync Failed', 'Could not fetch Sec 43B(h) records.');
+    } finally {
+      setIsSyncingMsme(false);
+    }
+  };
+
+  // Load persisted MCA records + pre-seed directors from Client Master
+  React.useEffect(() => {
+    if (!selectedClient || isFirmWideView) {
+      setDpt3Items([]);
+      setMsme1Items([]);
+      setDirectors([]);
+      setMeetings([]);
+      setShareholders([]);
+      return;
+    }
+    let active = true;
+    const eid = encodeURIComponent(selectedClient.id);
+    Promise.all([
+      fetch(`/api/governance/records?recordType=MCA_DPT3_RECORD&entityId=${eid}`, { credentials: 'include' }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/governance/records?recordType=MCA_MSME1_RECORD&entityId=${eid}`, { credentials: 'include' }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/governance/records?recordType=MCA_DIR3_KYC_RECORD&entityId=${eid}`, { credentials: 'include' }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/governance/records?recordType=MCA_MINUTE_RECORD&entityId=${eid}`, { credentials: 'include' }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/governance/records?recordType=MCA_BEN2_RECORD&entityId=${eid}`, { credentials: 'include' }).then(r => r.ok ? r.json() : null),
+    ]).then(([dpt3Res, msme1Res, dirRes, minRes, ben2Res]) => {
+      if (!active) return;
+      setDpt3Items(Array.isArray(dpt3Res?.records) ? dpt3Res.records : []);
+      setMsme1Items(Array.isArray(msme1Res?.records) ? msme1Res.records : []);
+      const savedDirs: DirectorKycItem[] = Array.isArray(dirRes?.records) ? dirRes.records : [];
+      if (savedDirs.length > 0) {
+        setDirectors(savedDirs);
+      } else if (Array.isArray(selectedClient.directors) && selectedClient.directors.length > 0) {
+        const mappedDirs: DirectorKycItem[] = selectedClient.directors.map((d) => ({
+          din: d.din,
+          directorName: d.name,
+          pan: d.pan || '',
+          mobile: selectedClient.primaryContact?.phone || '',
+          email: selectedClient.primaryContact?.email || '',
+          kycMode: 'WEB_KYC_OTP',
+          hasDemographicChanges: false,
+          kycFilingDeadline: `${new Date().getFullYear()}-09-30`,
+          kycStatus:
+            d.dir3KycStatus === 'DEACTIVATED'
+              ? 'DEACTIVATED_NON_FILING'
+              : d.dir3KycStatus === 'OVERDUE'
+              ? 'DUE_FOR_RENEWAL'
+              : 'COMPLIANT_ACTIVE',
+          daysUntilExpiry: 0,
+          lateFeeExposureInr: d.dir3KycStatus === 'COMPLIANT' ? 0 : 5000,
+          isDeactivated: d.dir3KycStatus === 'DEACTIVATED',
+          crossDirectorshipCompanies: [],
+          otpMagicLinkSent: false,
+        }));
+        setDirectors(mappedDirs);
+      } else {
+        setDirectors([]);
+      }
+      setMeetings(Array.isArray(minRes?.records) ? minRes.records : []);
+      setShareholders(Array.isArray(ben2Res?.records) ? ben2Res.records : []);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [selectedClient, isFirmWideView]);
 
   // Handlers
   const handleSendOtpLink = (din: string, name: string) => {
@@ -150,24 +289,43 @@ export function PillarSixMcaEnterpriseWorkbench() {
     window.print();
   };
 
+  if (!selectedClient || isFirmWideView) {
+    return (
+      <ClientGateEmptyState
+        moduleTitle="MCA & Secretarial"
+        description="Select a Company or LLP client to manage DPT-3, MSME-1, DIR-3 KYC, and Secretarial records."
+      />
+    );
+  }
+
+  const isMcaApplicable = ['PVT_LTD', 'PUBLIC_LTD', 'LLP'].includes(selectedClient.type);
+  if (!isMcaApplicable) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2">
+        <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
+        <h3 className="text-sm font-bold text-slate-900">MCA V3 Not Applicable</h3>
+        <p className="text-xs text-slate-500">
+          {selectedClient.tradeName || selectedClient.name} ({selectedClient.type.replace(/_/g, ' ')}) is not a Company or LLP registered under ROC.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Enterprise-Grade Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-slate-900 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                Company Law &bull; MCA V3 Secretarial Desk &bull; Companies Act 2013
-              </span>
-              <span className="text-[11px] font-mono text-slate-400">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 text-slate-900 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Building2 className="w-5 h-5 text-red-600 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              MCA &amp; Secretarial
+            </h1>
+            {activeCin && (
+              <span className="text-[11px] font-mono bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
                 CIN: {activeCin}
               </span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-red-600" />
-              Corporate Governance, Form DPT-3, MSME-1 &amp; SBO
-            </h1>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -351,6 +509,40 @@ export function PillarSixMcaEnterpriseWorkbench() {
                 Reconciliation of Borrowings &amp; Deemed Deposits
               </h4>
 
+              <form onSubmit={handleAddDpt3Item} className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-sans text-xs">
+                <input
+                  type="text"
+                  required
+                  value={dptParty}
+                  onChange={e => setDptParty(e.target.value)}
+                  placeholder="Lender / Party Name *"
+                  className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                />
+                <select
+                  value={dptCategory}
+                  onChange={e => setDptCategory(e.target.value as Dpt3LiabilityItem['category'])}
+                  className="bg-white border border-slate-300 rounded-lg px-2 py-1.5"
+                >
+                  <option value="DIRECTOR_LOAN_EXEMPT">Director Loan (Exempt)</option>
+                  <option value="BANK_BORROWING">Bank / NBFC Loan (Exempt)</option>
+                  <option value="INTER_CORPORATE_DEPOSIT">Inter-Corporate (Exempt)</option>
+                  <option value="CUSTOMER_ADVANCE_BEYOND_365D">Advance &gt; 365d (Deemed)</option>
+                  <option value="PUBLIC_DEPOSIT">Public Deposit</option>
+                </select>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  value={dptAmount}
+                  onChange={e => setDptAmount(e.target.value)}
+                  placeholder="Closing Balance (₹) *"
+                  className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
+                />
+                <button type="submit" className="bg-slate-900 hover:bg-black text-white font-semibold rounded-lg px-3 py-1.5">
+                  + Add DPT-3 Entry
+                </button>
+              </form>
+
               <div className="space-y-2">
                 {dpt3Items.map(item => (
                   <div
@@ -462,11 +654,21 @@ export function PillarSixMcaEnterpriseWorkbench() {
               </p>
             </div>
 
-            <div className="text-right">
-              <span className="text-xs text-slate-500 block">Total Delayed MSME Dues</span>
-              <span className="text-xl font-black text-rose-600 font-mono">
-                ₹{msme1Summary.totalOutstandingAmountInr.toLocaleString('en-IN')}
-              </span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleSyncMsmeFrom43Bh}
+                disabled={isSyncingMsme}
+                className="px-3 py-2 bg-slate-900 hover:bg-black text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
+              >
+                {isSyncingMsme ? 'Syncing...' : 'Sync from Sec 43B(h)'}
+              </button>
+              <div className="text-right">
+                <span className="text-xs text-slate-500 block">Total Delayed MSME Dues</span>
+                <span className="text-xl font-black text-rose-600 font-mono">
+                  ₹{msme1Summary.totalOutstandingAmountInr.toLocaleString('en-IN')}
+                </span>
+              </div>
             </div>
           </div>
 

@@ -390,8 +390,13 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
                 </tr>
               ) : (
                 filteredTasks.map((t) => {
-                  const isCritical = t.priority === "CRITICAL" && t.status !== "FILED_AND_COMPLETED";
                   const isFiled = t.status === "FILED_AND_COMPLETED";
+                  const daysUntilDue = t.dueDate
+                    ? Math.ceil((new Date(t.dueDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                    : 999;
+                  const isOverdue = !isFiled && daysUntilDue < 0;
+                  const isDueSoon72h = !isFiled && daysUntilDue >= 0 && daysUntilDue <= 3;
+                  const isCritical = !isFiled && (isOverdue || isDueSoon72h || t.priority === "CRITICAL");
                   const hasMissingDocs = (t.missingDocumentsCount || 0) > 0;
 
                   return (
@@ -454,10 +459,20 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
                             <CheckCircle2 className="w-3 h-3 text-emerald-700" />
                             <span>FILED</span>
                           </span>
-                        ) : isCritical ? (
+                        ) : isOverdue ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-btred-logo border border-red-300">
+                            <AlertTriangle className="w-3 h-3 text-btred-logo" />
+                            <span>OVERDUE ({Math.abs(daysUntilDue)}D)</span>
+                          </span>
+                        ) : isDueSoon72h ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-btred-logo border border-red-300 animate-pulse">
                             <AlertTriangle className="w-3 h-3 text-btred-logo" />
                             <span>DUE IN 72H</span>
+                          </span>
+                        ) : isCritical ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300">
+                            <AlertTriangle className="w-3 h-3 text-amber-700" />
+                            <span>CRITICAL ({daysUntilDue}D)</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">

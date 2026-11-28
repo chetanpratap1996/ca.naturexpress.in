@@ -99,7 +99,7 @@ export const VirtualCfoCockpit: React.FC<VirtualCfoCockpitProps> = ({ clients: p
   const [isDebtorNoticeModalOpen, setIsDebtorNoticeModalOpen] = useState(false);
   const [savedMemosCount, setSavedMemosCount] = useState<number>(0);
 
-  // Custom Calibration Overrides for CA Accuracy
+  // Custom Calibration Overrides for CA Accuracy (persisted in localStorage)
   const [customOverrides, setCustomOverrides] = useState<Record<string, {
     customTurnoverCr?: number;
     customReservesInr?: number;
@@ -108,7 +108,24 @@ export const VirtualCfoCockpit: React.FC<VirtualCfoCockpitProps> = ({ clients: p
     customDioDays?: number;
     dataSource: "TALLY_XML" | "GSTR3B_FILED" | "AUDITED_3CD" | "BANK_OCR" | "CALCULATED";
     lastSyncTimestamp?: string;
-  }>>({});
+  }>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem("bt_vcfo_calibrations");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("bt_vcfo_calibrations", JSON.stringify(customOverrides));
+    } catch {
+      // ignore quota errors
+    }
+  }, [customOverrides]);
 
   // Active Client Resolution
   const currentClient: ClientEntity = useMemo(() => {
@@ -119,158 +136,50 @@ export const VirtualCfoCockpit: React.FC<VirtualCfoCockpitProps> = ({ clients: p
     return effectiveClients[0] || INITIAL_CLIENTS[0];
   }, [effectiveClients, selectedEntityId]);
 
-  // Current entity calibration profile
+  // Current entity calibration profile (strictly real — never fabricate Tally sync)
+  const hasCalibratedData = Boolean(currentClient && customOverrides[currentClient.id]);
   const entityCalibration = useMemo(() => {
     if (!currentClient) return null;
     return customOverrides[currentClient.id] || {
-      dataSource: "TALLY_XML" as const,
-      lastSyncTimestamp: "Today, 11:30 AM (Tally Prime XML Sync)"
+      dataSource: "CALCULATED" as const,
+      lastSyncTimestamp: "Not Synced — Enter Trial Balance / Calibrate"
     };
   }, [currentClient, customOverrides]);
 
-  // Dynamic Financial Modeling per Client Entity
-  const turnoverCr = entityCalibration?.customTurnoverCr || currentClient?.turnoverCr || 10.0;
+  // Financial Modeling per Client Entity (0 when uncalibrated — no synthetic 0.72 / 3.5x / 64 DSO)
+  const turnoverCr = entityCalibration?.customTurnoverCr ?? currentClient?.turnoverCr ?? 0;
   const turnoverInr = turnoverCr * 10000000;
   const baseMonthlyInflow = turnoverInr / 12;
-  const baseMonthlyOpex = baseMonthlyInflow * 0.72; // 72% baseline operational cost
-  
+  const baseMonthlyOpex = hasCalibratedData ? baseMonthlyInflow * 0.72 : 0;
+
   // Stressed Variables
   const monthlyInflow = baseMonthlyInflow * (1 - revenueStressPct / 100);
   const monthlyOpex = baseMonthlyOpex * burnRateMultiplier;
   const netMonthlyCashflow = monthlyInflow - monthlyOpex;
-  const liquidCashBank = entityCalibration?.customReservesInr || (baseMonthlyOpex * 3.5); // Baseline reserves
-  const grossCoverMonths = Math.round((liquidCashBank / monthlyOpex) * 10) / 10;
+  const liquidCashBank = entityCalibration?.customReservesInr ?? 0;
+  const grossCoverMonths = monthlyOpex > 0 ? Math.round((liquidCashBank / monthlyOpex) * 10) / 10 : 0;
 
-  // Real Runway Calculation (Statutory Financial Model)
+  // Real Runway Calculation
   const isCashSurplus = netMonthlyCashflow >= 0;
-  const calculatedRunwayMonths: number = isCashSurplus 
-    ? 99 
+  const calculatedRunwayMonths: number = !hasCalibratedData
+    ? 0
+    : isCashSurplus
+    ? 99
     : Math.max(1, Math.round((liquidCashBank / Math.abs(netMonthlyCashflow)) * 10) / 10);
 
-  // Working Capital Metrics (DSO / DPO / DIO)
-  const dsoDays = entityCalibration?.customDsoDays || 64;
-  const dpoDays = entityCalibration?.customDpoDays || 42;
-  const dioDays = entityCalibration?.customDioDays || 28;
+  // Working Capital Metrics (0 until calibrated from Trial Balance / Tally)
+  const dsoDays = entityCalibration?.customDsoDays ?? 0;
+  const dpoDays = entityCalibration?.customDpoDays ?? 0;
+  const dioDays = entityCalibration?.customDioDays ?? 0;
   const cashConversionCycle = dsoDays + dioDays - dpoDays;
 
-  // Receivables & Defaults
-  const receivablesTotal = Math.round((baseMonthlyInflow / 30) * dsoDays);
-  const debtorsOver90Days = Math.round(receivablesTotal * 0.091);
-  const cashUnlockedFromDso = Math.round((baseMonthlyInflow / 30) * dsoReductionDays);
+  // Receivables
+  const receivablesTotal = dsoDays > 0 ? Math.round((baseMonthlyInflow / 30) * dsoDays) : 0;
+  const debtorsOver90Days = 0;
+  const cashUnlockedFromDso = dsoDays > 0 ? Math.round((baseMonthlyInflow / 30) * dsoReductionDays) : 0;
 
-  // Industry-Tailored Product Lines based on Client DNA
-  const productLines: ProductLineItem[] = useMemo(() => {
-    const name = (currentClient?.name || "").toLowerCase();
-    if (name.includes("autotech") || name.includes("precision") || name.includes("alloy")) {
-      return [
-        {
-          name: "OEM Castings & Machined Auto Heads",
-          marginPct: 44.8,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.52),
-          cogs: Math.round(baseMonthlyInflow * 0.52 * 0.552),
-          commentary: "Supplied directly to Tier-1 OEMs under long-term contract. Consistent EBITDA margins.",
-          badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-200"
-        },
-        {
-          name: "Replacement Market Brake Discs & Drums",
-          marginPct: 56.2,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.32),
-          cogs: Math.round(baseMonthlyInflow * 0.32 * 0.438),
-          commentary: "Higher retail distribution pricing power. Immediate distributor advances received.",
-          badgeColor: "bg-blue-50 text-blue-800 border-blue-200"
-        },
-        {
-          name: "Secondary Scrap & Ingot Recycling",
-          marginPct: 18.5,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.16),
-          cogs: Math.round(baseMonthlyInflow * 0.16 * 0.815),
-          commentary: "Energy and raw scrap melting costs compressing gross yield. Recommend price escalation clause.",
-          badgeColor: "bg-amber-50 text-amber-800 border-amber-200"
-        }
-      ];
-    } else if (name.includes("pratwi") || name.includes("saas") || name.includes("tech")) {
-      return [
-        {
-          name: "Enterprise Annual SaaS Subscriptions (ARR)",
-          marginPct: 84.5,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.65),
-          cogs: Math.round(baseMonthlyInflow * 0.65 * 0.155),
-          commentary: "AWS hosting & LLM token costs minimal relative to recurring revenue. High valuation multiple.",
-          badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-200"
-        },
-        {
-          name: "Implementation & Systems Consulting",
-          marginPct: 46.2,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.22),
-          cogs: Math.round(baseMonthlyInflow * 0.22 * 0.538),
-          commentary: "Manpower-intensive delivery. Margins capped by senior developer salaries.",
-          badgeColor: "bg-blue-50 text-blue-800 border-blue-200"
-        },
-        {
-          name: "Custom Integration APIs & Dedicated SLA",
-          marginPct: 62.8,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.13),
-          cogs: Math.round(baseMonthlyInflow * 0.13 * 0.372),
-          commentary: "High stickiness; 100% renewal rate observed in enterprise banking accounts.",
-          badgeColor: "bg-purple-50 text-purple-800 border-purple-200"
-        }
-      ];
-    } else if (name.includes("retail") || name.includes("hypermarket")) {
-      return [
-        {
-          name: "Private Label Staples & Packaged Grocery",
-          marginPct: 36.4,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.48),
-          cogs: Math.round(baseMonthlyInflow * 0.48 * 0.636),
-          commentary: "Direct farmer/mill sourcing yielding 12% higher margin than national brands.",
-          badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-200"
-        },
-        {
-          name: "Apparel, Footwear & Festive Lifestyle",
-          marginPct: 52.1,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.34),
-          cogs: Math.round(baseMonthlyInflow * 0.34 * 0.479),
-          commentary: "High seasonal margin peak; strict inventory markdown required after 60 days.",
-          badgeColor: "bg-blue-50 text-blue-800 border-blue-200"
-        },
-        {
-          name: "Consumer Electronics & Appliances",
-          marginPct: 14.8,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.18),
-          cogs: Math.round(baseMonthlyInflow * 0.18 * 0.852),
-          commentary: "Low margin brand footfall driver. Compensated by vendor volume schemes.",
-          badgeColor: "bg-amber-50 text-amber-800 border-amber-200"
-        }
-      ];
-    } else {
-      return [
-        {
-          name: "Annual Enterprise Technology Retainers",
-          marginPct: 68.4,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.55),
-          cogs: Math.round(baseMonthlyInflow * 0.55 * 0.316),
-          commentary: "Predictable recurring cash inflow with near-zero customer churn.",
-          badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-200"
-        },
-        {
-          name: "Custom Enterprise Software Architecture",
-          marginPct: 51.5,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.30),
-          cogs: Math.round(baseMonthlyInflow * 0.30 * 0.485),
-          commentary: "Milestone-based billing. Ensure 30% advance before kickoff.",
-          badgeColor: "bg-blue-50 text-blue-800 border-blue-200"
-        },
-        {
-          name: "Managed Cloud Infrastructure & Security Support",
-          marginPct: 41.2,
-          monthlyRevenue: Math.round(baseMonthlyInflow * 0.15),
-          cogs: Math.round(baseMonthlyInflow * 0.15 * 0.588),
-          commentary: "Third-party vendor tools take 35% of gross fee; renegotiate partner discount.",
-          badgeColor: "bg-purple-50 text-purple-800 border-purple-200"
-        }
-      ];
-    }
-  }, [currentClient, baseMonthlyInflow]);
+  // Product Lines (only populated from verified ledger/segment data — never guessed from client name)
+  const productLines: ProductLineItem[] = useMemo(() => [], []);
 
   const handleSaveAdvisoryMemo = () => {
     setSavedMemosCount(prev => prev + 1);

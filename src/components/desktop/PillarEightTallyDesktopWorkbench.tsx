@@ -62,6 +62,24 @@ export default function PillarEightTallyDesktopWorkbench() {
   const activeClientName = selectedClient && !isFirmWideView ? (selectedClient.tradeName || selectedClient.name) : '';
 
   const [activeView, setActiveView] = useState<SubView>('TALLY_KEYBOARD_GRID');
+  const [tallyConnectorStatus, setTallyConnectorStatus] = useState<{
+    secretConfigured: boolean;
+    recentSyncs: Array<{ id: string; companyName: string; ledgersCount: number; isBalanced: boolean; status: string; timestamp: string }>;
+  } | null>(null);
+
+  useEffect(() => {
+    fetch('/api/tally/ingest', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success) {
+          setTallyConnectorStatus({
+            secretConfigured: Boolean(d.secretConfigured),
+            recentSyncs: Array.isArray(d.recentSyncs) ? d.recentSyncs : [],
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // MDI Tabs State
   const [tabs, setTabs] = useState<MdiClientTab[]>([]);
@@ -270,6 +288,30 @@ export default function PillarEightTallyDesktopWorkbench() {
             TallyPrime XML Bridge ({mocs.length} MOCs)
           </button>
         </div>
+      </div>
+
+      {/* Live Windows Tally Connector Status Bar */}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className={`w-2 h-2 rounded-full ${tallyConnectorStatus?.secretConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+          <span className="font-bold text-slate-800">Tally Connector (`localhost:9000` → Cloud):</span>
+          <span className="font-mono text-[11px] text-slate-600">
+            {tallyConnectorStatus?.recentSyncs?.length
+              ? `Last Sync: ${tallyConnectorStatus.recentSyncs[0].companyName} (${tallyConnectorStatus.recentSyncs[0].ledgersCount} ledgers)`
+              : tallyConnectorStatus?.secretConfigured
+              ? 'Ready'
+              : 'Set TALLY_BRIDGE_WEBHOOK_SECRET'}
+          </span>
+        </div>
+        <a
+          href="/api/tally/connector-bundle"
+          download="NatureXpress-Tally-Connector.zip"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition"
+          title="1. Enable Tally Port 9000 • 2. Extract ZIP • 3. Double-click NatureXpress-Tally-Sync.bat"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Download Connector</span>
+        </a>
       </div>
 
       {/* VIEW 1: TALLY-SPEED KEYBOARD DATA ENTRY GRID */}

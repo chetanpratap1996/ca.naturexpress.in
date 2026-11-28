@@ -104,6 +104,10 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
   const [baselineFiledUpTo, setBaselineFiledUpTo] = useState<string>("CURRENT_ONLY");
   const [viewMode, setViewMode] = useState<"TASKS" | "MATRIX" | "PIPELINE">("TASKS");
   const [isSyncingPortal, setIsSyncingPortal] = useState(false);
+  const [showSyncMenu, setShowSyncMenu] = useState(false);
+  const [syncScope, setSyncScope] = useState<"CURRENT_FY" | "LAST_2_FYS" | "LAST_3_FYS">("CURRENT_FY");
+  const [forceLiveRefresh, setForceLiveRefresh] = useState(false);
+  const [isRefreshingLocal, setIsRefreshingLocal] = useState(false);
   const [pipelinePeriod, setPipelinePeriod] = useState<string>(selectedPeriod || "");
   const [pipelineRows, setPipelineRows] = useState<any[]>([]);
   const [isLoadingPipeline, setIsLoadingPipeline] = useState(false);
@@ -168,7 +172,19 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
     }
   }, [viewMode, loadFirmPipeline]);
 
-  const handleSyncGstnPortal = async () => {
+  const buildFyListForScope = (baseFy: string, scope: "CURRENT_FY" | "LAST_2_FYS" | "LAST_3_FYS"): string[] => {
+    const startYear = parseInt(String(baseFy).split("-")[0], 10);
+    if (Number.isNaN(startYear)) return [baseFy];
+    const fmt = (y: number) => `${y}-${String(y + 1).slice(-2)}`;
+    if (scope === "LAST_3_FYS") return [fmt(startYear - 2), fmt(startYear - 1), fmt(startYear)];
+    if (scope === "LAST_2_FYS") return [fmt(startYear - 1), fmt(startYear)];
+    return [baseFy];
+  };
+
+  const handleSyncGstnPortal = async (overrideScope?: "CURRENT_FY" | "LAST_2_FYS" | "LAST_3_FYS") => {
+    const activeScope = overrideScope || syncScope;
+    const fys = buildFyListForScope(selectedFy, activeScope);
+    setShowSyncMenu(false);
     setIsSyncingPortal(true);
     try {
       const { ok, data } = await gstFetchJson<any>("/api/gst/sync-portal", {
@@ -176,6 +192,8 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
         body: JSON.stringify({
           action: "SYNC_FILING_STATUS",
           fy: selectedFy,
+          fys,
+          forceRefresh: forceLiveRefresh,
           entityId: !isFirmWideView && selectedClient ? selectedClient.id : undefined,
           gstin: !isFirmWideView && selectedGstin ? selectedGstin : undefined,
         }),
@@ -191,7 +209,7 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
       const backfilled = data.createdBacklogTasks || 0;
       toast.success(
         "GSTN Status Reconciled",
-        `Checked ${data.syncedGstins} GSTIN(s) • Marked ${data.updatedTasks} filed • Backfilled ${backfilled} unfiled backlog return(s).`
+        `Checked ${data.syncedGstins} GSTIN(s) (${fys.join(", ")}) • Marked ${data.updatedTasks} filed • Backfilled ${backfilled} unfiled return(s).`
       );
       if (onRefreshData) await onRefreshData();
       if (viewMode === "PIPELINE") await loadFirmPipeline();
@@ -411,36 +429,112 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
               </button>
             </div>
 
-            <button
-              onClick={handleSyncGstnPortal}
-              disabled={isSyncingPortal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 transition"
-              title="Two-way GSTN Sync: updates filed ARNs & backfills any unfiled past months"
-            >
-              <Globe className={`w-3.5 h-3.5 ${isSyncingPortal ? "animate-spin" : ""}`} />
-              <span>{isSyncingPortal ? "Reconciling GSTN..." : "Sync GSTN Status"}</span>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateMenu(false);
+                  setShowSyncMenu((v) => !v);
+                }}
+                disabled={isSyncingPortal}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 transition cursor-pointer whitespace-nowrap"
+                title="Sync filed ARNs & unfiled return periods from GST Portal"
+              >
+                <Globe className={`w-3.5 h-3.5 shrink-0 ${isSyncingPortal ? "animate-spin" : ""}`} />
+                <span>{isSyncingPortal ? "Syncing GST Portal..." : "Sync GSTN Status"}</span>
+              </button>
+              {showSyncMenu && (
+                <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl ring-1 ring-slate-900/5 p-4 z-50 space-y-3.5">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
+                        <Globe className="w-3.5 h-3.5" />
+                      </span>
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">GST Portal Sync</div>
+                        <div className="text-[10px] text-slate-500">Pull filed ARNs &amp; detect unfiled returns</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1.5">
+                      Financial Years to Sync
+                    </label>
+                    <select
+                      value={syncScope}
+                      onChange={(e) => setSyncScope(e.target.value as any)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="CURRENT_FY">Selected FY ({selectedFy})</option>
+                      <option value="LAST_2_FYS">Last 2 Financial Years</option>
+                      <option value="LAST_3_FYS">Last 3 Financial Years (Full Audit)</option>
+                    </select>
+                  </div>
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700 cursor-pointer hover:bg-slate-100/70 transition">
+                    <input
+                      type="checkbox"
+                      checked={forceLiveRefresh}
+                      onChange={(e) => setForceLiveRefresh(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <div>
+                      <div className="font-semibold text-slate-800">Force fresh pull from GST Portal</div>
+                      <div className="text-[10px] text-slate-500">Re-checks GSTN live instead of using today&apos;s saved snapshot.</div>
+                    </div>
+                  </label>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setShowSyncMenu(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSyncGstnPortal()}
+                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs whitespace-nowrap cursor-pointer"
+                    >
+                      Sync Now
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {selectedClient && !isFirmWideView && (
               <div className="relative">
                 <button
-                  onClick={() => setShowCreateMenu((v) => !v)}
+                  type="button"
+                  onClick={() => {
+                    setShowSyncMenu(false);
+                    setShowCreateMenu((v) => !v);
+                  }}
                   disabled={isGenerating}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-black text-white transition"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-black text-white transition cursor-pointer whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>{isGenerating ? "Generating..." : "Create Period Returns"}</span>
                 </button>
                 {showCreateMenu && (
-                  <div className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-lg p-3 z-30 space-y-2.5">
+                  <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl ring-1 ring-slate-900/5 p-4 z-50 space-y-3.5">
+                    <div className="flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                      <span className="p-1.5 rounded-lg bg-slate-100 text-slate-800">
+                        <Plus className="w-3.5 h-3.5" />
+                      </span>
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">Generate Return Tasks</div>
+                        <div className="text-[10px] text-slate-500">Create monthly/QRMP tasks locally without GSTN API</div>
+                      </div>
+                    </div>
                     <div>
-                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                      <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1.5">
                         Client Filed Up To
                       </label>
                       <select
                         value={baselineFiledUpTo}
                         onChange={(e) => setBaselineFiledUpTo(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-800"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
                       >
                         <option value="CURRENT_ONLY">Current Cycle Only</option>
                         <option value="NONE">None Filed in FY (Full Backlog)</option>
@@ -448,23 +542,26 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
                           .filter((p) => periodSortKey(p) < periodSortKey(resolveActiveGstCycle().periodLabel))
                           .map((p) => (
                             <option key={p} value={p}>
-                              {p}
+                              Filed up to {p}
                             </option>
                           ))}
                       </select>
+                      <p className="text-[10px] text-slate-500 mt-1.5">
+                        Periods after this month will be created as pending compliance tasks.
+                      </p>
                     </div>
-                    <div className="flex items-center justify-end gap-1.5">
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                       <button
                         type="button"
                         onClick={() => setShowCreateMenu(false)}
-                        className="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
                       >
                         Cancel
                       </button>
                       <button
                         type="button"
                         onClick={() => handleGenerateReturnTasks(baselineFiledUpTo)}
-                        className="px-3 py-1 rounded-md text-xs font-bold bg-slate-900 text-white hover:bg-black"
+                        className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white hover:bg-black shadow-xs whitespace-nowrap cursor-pointer"
                       >
                         Generate
                       </button>
@@ -476,11 +573,23 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
 
             {onRefreshData && (
               <button
-                onClick={() => onRefreshData()}
-                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
-                title="Refresh local records"
+                type="button"
+                disabled={isRefreshingLocal}
+                onClick={async () => {
+                  setIsRefreshingLocal(true);
+                  try {
+                    await onRefreshData();
+                    if (viewMode === "PIPELINE") await loadFirmPipeline();
+                    toast.success("Refreshed", "Workspace GST records updated.");
+                  } finally {
+                    setIsRefreshingLocal(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                title="Reload tasks & matrix from database"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingLocal ? "animate-spin" : ""}`} />
+                <span>Refresh</span>
               </button>
             )}
           </div>

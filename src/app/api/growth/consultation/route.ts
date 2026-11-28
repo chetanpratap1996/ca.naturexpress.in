@@ -1,42 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import { LeadStore } from "@/lib/intelligence/store/leadStore";
-
 import { authenticateServerRequest } from "@/lib/auth/serverAuth";
+import { getPostgresPool } from "@/lib/server/postgres";
+import { resolveFirmUuid, listWorkspaceRecords, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
+import { checkRateLimit, recordFailedAttempt } from "@/lib/auth/enterpriseAuth";
+import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 
 export const dynamic = "force-dynamic";
-
-const DATA_DIR = path.join(process.cwd(), ".data");
-const CONSULTATIONS_FILE = path.join(DATA_DIR, "consultations.json");
-
-function ensureDirectoryExists() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
-
-function readConsultations(): any[] {
-  try {
-    ensureDirectoryExists();
-    if (fs.existsSync(CONSULTATIONS_FILE)) {
-      const data = fs.readFileSync(CONSULTATIONS_FILE, "utf-8");
-      return JSON.parse(data);
-    }
-  } catch (e) {
-    console.warn("Could not read consultations file:", e);
-  }
-  return [];
-}
-
-function writeConsultations(list: any[]) {
-  try {
-    ensureDirectoryExists();
-    fs.writeFileSync(CONSULTATIONS_FILE, JSON.stringify(list, null, 2), "utf-8");
-  } catch (e) {
-    console.warn("Could not write consultations file:", e);
-  }
-}
 
 export async function GET(req: NextRequest) {
   try {
@@ -47,7 +17,9 @@ export async function GET(req: NextRequest) {
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
-    const consultations = readConsultations();
+    const firmId = await resolveFirmUuid(auth);
+    const recs = await listWorkspaceRecords<any>(firmId, "CONSULTATION_REQUEST");
+    const consultations = recs.map((r) => r.payload);
     return NextResponse.json({
       success: true,
       count: consultations.length,
@@ -63,6 +35,17 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+    const rateKey = `consult:${ip}`;
+    const rate = checkRateLimit(rateKey);
+    if (rate.isBlocked) {
+      return NextResponse.json(
+        { success: false, error: "Too many consultation requests. Please try again shortly." },
+        { status: 429 }
+      );
+    }
+    recordFailedAttempt(rateKey);
+
     const body = await req.json();
 
     const clientName = body.name?.trim() || "Prospective Client";
@@ -108,13 +91,27 @@ export async function POST(req: NextRequest) {
       source: "https://ca.naturexpress.in/brainsandtaxes",
     };
 
-    // 1. Persist directly to dedicated consultations ledger file
+    // 1. Persist directly to PostgreSQL firm_workspace_records scoped to target firm
+    let targetFirmId: string | null = null;
     try {
-      const existing = readConsultations();
-      existing.unshift(consultationRecord);
-      writeConsultations(existing);
-    } catch (fsErr) {
-      console.warn("Notice: Consultations JSON write error:", fsErr);
+      const pool = getPostgresPool();
+      const targetFrn = (body.firmFrn || DEFAULT_FIRM_BRANDING.frn || "").trim();
+      const firmRes = await pool.query(
+        "SELECT id FROM public.firms WHERE frn = $1 LIMIT 1",
+        [targetFrn]
+      );
+      targetFirmId = firmRes.rows[0]?.id || null;
+      if (targetFirmId) {
+        await upsertWorkspaceRecord({
+          firmId: targetFirmId,
+          recordType: "CONSULTATION_REQUEST",
+          matchKey: "id",
+          matchValue: consultationId,
+          payload: consultationRecord,
+        });
+      }
+    } catch (dbErr) {
+      console.warn("Notice: Consultations Postgres write error:", dbErr);
     }
 
     // 2. Persist to Practice Growth Intelligence LeadStore

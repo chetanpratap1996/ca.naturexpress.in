@@ -8,6 +8,21 @@ import {
   listWorkspaceRecords,
   upsertWorkspaceRecord,
 } from "@/lib/server/pgHelpers";
+import {
+  encryptSecretValue,
+  decryptSecretValue,
+  maskSecretValue,
+} from "@/lib/security/vaultCrypto";
+
+function sanitizeCredential(c: PortalCredential): PortalCredential & { hasPassword?: boolean; hasTokenPin?: boolean } {
+  return {
+    ...c,
+    password: maskSecretValue(c.password),
+    tokenPin: c.tokenPin ? maskSecretValue(c.tokenPin) : undefined,
+    hasPassword: Boolean(c.password),
+    hasTokenPin: Boolean(c.tokenPin),
+  };
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,7 +59,44 @@ export async function GET(req: NextRequest) {
 
     const firmId = await resolveFirmUuid(auth);
     const records = await listWorkspaceRecords<PortalCredential>(firmId, "PORTAL_CREDENTIAL");
-    return NextResponse.json({ success: true, credentials: records.map((r) => r.payload) });
+    const revealId = req.nextUrl.searchParams.get("revealId");
+
+    if (revealId) {
+      if (auth.role !== "PARTNER") {
+        return NextResponse.json(
+          { success: false, error: "Partner authorization required to reveal vault secrets." },
+          { status: 403 }
+        );
+      }
+      const target = records.find((r) => r.payload?.id === revealId)?.payload;
+      if (!target) {
+        return NextResponse.json({ success: false, error: "Credential not found." }, { status: 404 });
+      }
+      await appendPgAuditLog({
+        firmId,
+        actorId: auth.user?.id,
+        actorName: auth.userName || "Firm Partner",
+        actorRole: auth.role,
+        entityId: UUID_REGEX.test(target.entityId) ? target.entityId : null,
+        entityName: target.entityName || "Firm Keys Vault",
+        action: "CREDENTIAL_REVEALED",
+        details: `Revealed ${target.portalType} portal password for ${target.username}.`,
+        category: "SECURITY",
+      });
+      return NextResponse.json({
+        success: true,
+        credential: {
+          ...target,
+          password: decryptSecretValue(target.password),
+          tokenPin: target.tokenPin ? decryptSecretValue(target.tokenPin) : undefined,
+        },
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      credentials: records.map((r) => sanitizeCredential(r.payload)),
+    });
   } catch (error: any) {
     console.error("GET /api/credentials error:", error);
     return NextResponse.json({ success: false, error: "Failed to load credentials." }, { status: 500 });
@@ -95,11 +147,11 @@ export async function POST(req: NextRequest) {
           portalName: item.portalName || `${item.portalType || "Govt"} Portal`,
           loginUrl: item.loginUrl || getPortalUrl(item.portalType),
           username: String(item.username).trim(),
-          password: String(item.password).trim(),
+          password: encryptSecretValue(String(item.password).trim()),
           secondaryIdentifier: item.secondaryIdentifier || item.pan || item.gstin || matchedEntity?.pan,
           registeredMobile: item.registeredMobile || matchedEntity?.primary_contact_phone,
           registeredEmail: item.registeredEmail || matchedEntity?.primary_contact_email,
-          tokenPin: item.tokenPin,
+          tokenPin: item.tokenPin ? encryptSecretValue(String(item.tokenPin).trim()) : undefined,
           notes: item.notes || "Imported via bulk credentials batch",
           lastVerifiedAt: timestamp,
           lastChangedDate: timestamp.split("T")[0],
@@ -127,7 +179,11 @@ export async function POST(req: NextRequest) {
         category: "SECURITY",
       });
 
-      return NextResponse.json({ success: true, count: added.length, credentials: added });
+      return NextResponse.json({
+        success: true,
+        count: added.length,
+        credentials: added.map(sanitizeCredential),
+      });
     }
 
     const { entityId, entityName, groupId, portalType, portalName, loginUrl, username, password, secondaryIdentifier, registeredMobile, registeredEmail, tokenPin, notes } = body;
@@ -145,11 +201,11 @@ export async function POST(req: NextRequest) {
       portalName: portalName || `${portalType || "Govt"} Portal`,
       loginUrl: loginUrl || getPortalUrl(portalType),
       username: String(username).trim(),
-      password: String(password).trim(),
+      password: encryptSecretValue(String(password).trim()),
       secondaryIdentifier,
       registeredMobile,
       registeredEmail,
-      tokenPin,
+      tokenPin: tokenPin ? encryptSecretValue(String(tokenPin).trim()) : undefined,
       notes,
       lastVerifiedAt: new Date().toISOString(),
       lastChangedDate: new Date().toISOString().split("T")[0],
@@ -176,7 +232,7 @@ export async function POST(req: NextRequest) {
       category: "SECURITY",
     });
 
-    return NextResponse.json({ success: true, credential: newCred });
+    return NextResponse.json({ success: true, credential: sanitizeCredential(newCred) });
   } catch (error: any) {
     console.error("POST /api/credentials error:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -207,18 +263,20 @@ export async function PUT(req: NextRequest) {
     }
 
     const existing = found.payload;
-    const passwordChanged = Boolean(password && password !== existing.password);
+    const rawNewPass = password !== undefined && password !== "••••••••" ? String(password).trim() : "";
+    const passwordChanged = Boolean(rawNewPass && rawNewPass !== decryptSecretValue(existing.password));
+    const rawNewPin = tokenPin !== undefined && tokenPin !== "••••••••" ? String(tokenPin).trim() : undefined;
     const updated: PortalCredential = {
       ...existing,
       username: username !== undefined ? String(username).trim() : existing.username,
-      password: password !== undefined ? String(password).trim() : existing.password,
+      password: rawNewPass ? encryptSecretValue(rawNewPass) : existing.password,
       portalType: portalType || existing.portalType,
       portalName: portalName || existing.portalName,
       loginUrl: loginUrl !== undefined ? loginUrl : existing.loginUrl,
       secondaryIdentifier: secondaryIdentifier !== undefined ? secondaryIdentifier : existing.secondaryIdentifier,
       registeredMobile: registeredMobile !== undefined ? registeredMobile : existing.registeredMobile,
       registeredEmail: registeredEmail !== undefined ? registeredEmail : existing.registeredEmail,
-      tokenPin: tokenPin !== undefined ? tokenPin : existing.tokenPin,
+      tokenPin: rawNewPin !== undefined ? (rawNewPin ? encryptSecretValue(rawNewPin) : undefined) : existing.tokenPin,
       notes: notes !== undefined ? notes : existing.notes,
       lastVerifiedAt: new Date().toISOString(),
       lastChangedDate: passwordChanged ? new Date().toISOString().split("T")[0] : existing.lastChangedDate,
@@ -245,7 +303,7 @@ export async function PUT(req: NextRequest) {
       category: "SECURITY",
     });
 
-    return NextResponse.json({ success: true, credential: updated });
+    return NextResponse.json({ success: true, credential: sanitizeCredential(updated) });
   } catch (error: any) {
     console.error("PUT /api/credentials error:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

@@ -57,14 +57,22 @@ interface NoticeUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyNoticeData: (data: ExtractedNoticeData) => void;
+  clientId?: string;
+  clientName?: string;
+  clientPan?: string;
+  clientGstin?: string;
 }
 
 export const NoticeUploadModal: React.FC<NoticeUploadModalProps> = ({
   isOpen,
   onClose,
-  onApplyNoticeData
+  onApplyNoticeData,
+  clientId,
+  clientName,
+  clientPan,
+  clientGstin,
 }) => {
-  const [activeTab, setActiveTab] = useState<"PRESETS" | "UPLOAD">("PRESETS");
+  const [activeTab, setActiveTab] = useState<"PRESETS" | "UPLOAD">("UPLOAD");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [parsedNotice, setParsedNotice] = useState<ExtractedNoticeData | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -237,6 +245,7 @@ export const NoticeUploadModal: React.FC<NoticeUploadModalProps> = ({
       // 1. Send to server-side notice intelligence API with auto-decryption
       const formData = new FormData();
       formData.append("file", file);
+      if (clientId) formData.append("clientId", clientId);
       if (pwd) formData.append("customPassword", pwd);
 
       const res = await fetch("/api/litigation/notice-parse", {
@@ -266,9 +275,9 @@ export const NoticeUploadModal: React.FC<NoticeUploadModalProps> = ({
         daysRemaining: meta.daysRemaining,
         demandAmount: meta.demandAmount,
         demandAmountNumeric: meta.demandAmountNumeric,
-        clientName: meta.clientName || "Pratwi Solutions Private Limited",
-        pan: meta.clientPan || "AABCA8891D",
-        gstin: meta.clientGstin || "23AABCA8891D1Z4",
+        clientName: data.docket?.clientName || clientName || meta.clientName || "Assessee",
+        pan: clientPan || meta.clientPan || "",
+        gstin: clientGstin || meta.clientGstin || undefined,
         authority: meta.issuingAuthority,
         period: meta.assessmentYearOrPeriod,
         ay: meta.assessmentYearOrPeriod,

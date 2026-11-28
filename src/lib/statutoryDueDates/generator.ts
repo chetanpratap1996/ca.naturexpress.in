@@ -91,7 +91,7 @@ export function generateAnnualComplianceSchedule(
     }
   });
 
-  // 2. Direct Tax: Advance Tax Q3 (Due 15th Dec 2026)
+  // 2. Direct Tax: Advance Tax Q3 (Due 15th Dec)
   tasks.push({
     id: `TSK-ADVTAX-Q3-${cleanId}`,
     entityId,
@@ -101,19 +101,19 @@ export function generateAnnualComplianceSchedule(
     title: "Advance Tax Q3 Installment (75% Cumulative)",
     period: `FY ${targetYear}-${(targetYear + 1).toString().slice(-2)}`,
     dueDate: `${targetYear}-12-15`,
-    status: "IN_PREPARATION",
+    status: "DOCUMENTS_AWAITED",
     assignedTo: article,
     reviewedBy: partner,
     priority: "HIGH",
-    penaltyRisk: Math.round(turnover * 20000),
+    penaltyRisk: 0,
     accruingDailyPenalty: 0,
     missingDocumentsCount: 1,
     missingDocumentsList: ["Estimated 9-Month P&L / Trial Balance", "Prior Advance Tax Challan Q1 & Q2"],
     chaseCount: 0,
     pan,
-    taxPayableAmount: Math.round(turnover * 45000),
+    taxPayableAmount: 0,
     clientApprovalStatus: "PENDING",
-    penaltyNote: "Sec 234C 1% simple interest per month on deferment of advance tax"
+    penaltyNote: "Sec 208/211: Applicable if estimated tax > ₹10,000; Sec 234C 1%/month on deferment"
   });
 
   // 3. TDS: Monthly Challan 281 & Quarterly Return Form 26Q
@@ -177,23 +177,21 @@ export function generateAnnualComplianceSchedule(
       entityName,
       groupId,
       category: "TAX_AUDIT",
-      title: "Tax Audit Form 3CD Final Certification u/s 44AB",
+      title: "Tax Audit Form 3CD Certification u/s 44AB",
       period: `FY ${targetYear - 1}-${targetYear.toString().slice(-2)}`,
       dueDate: `${targetYear}-09-30`,
-      status: "FILED_AND_COMPLETED",
+      status: "IN_PREPARATION",
       assignedTo: article,
       reviewedBy: partner,
       priority: "CRITICAL",
-      penaltyRisk: Math.min(Math.round(turnover * 10000000 * 0.005), 150000),
+      penaltyRisk: 0,
       accruingDailyPenalty: 0,
-      missingDocumentsCount: 0,
-      missingDocumentsList: [],
+      missingDocumentsCount: 2,
+      missingDocumentsList: ["Trial Balance (Schedule III)", "Form 26AS / AIS & TDS Reconciliation"],
       chaseCount: 0,
-      officialUdin: "26022998C" + Math.floor(10000000 + Math.random() * 90000000),
-      filingDate: `${targetYear}-09-28`,
       pan,
-      clientApprovalStatus: "APPROVED",
-      penaltyNote: "Sec 271B 0.5% turnover or ₹1,50,000 penalty for default"
+      clientApprovalStatus: "PENDING",
+      penaltyNote: "Sec 271B: 0.5% turnover capped at ₹1,50,000 for audit delay"
     });
   }
 
@@ -208,20 +206,17 @@ export function generateAnnualComplianceSchedule(
     title: isCorporate ? "ITR-6 Corporate Income Tax Return" : client.type === "LLP" ? "ITR-5 LLP Tax Return" : "ITR-3 Business Tax Return",
     period: `AY ${targetYear}-${(targetYear + 1).toString().slice(-2)}`,
     dueDate: isTaxAuditMandatory ? `${targetYear}-10-31` : `${targetYear}-07-31`,
-    status: "FILED_AND_COMPLETED",
+    status: "DOCUMENTS_AWAITED",
     assignedTo: article,
     reviewedBy: partner,
     priority: "HIGH",
-    penaltyRisk: 5000,
+    penaltyRisk: 0,
     accruingDailyPenalty: 0,
-    missingDocumentsCount: 0,
-    missingDocumentsList: [],
+    missingDocumentsCount: 2,
+    missingDocumentsList: ["AIS / Form 26AS Export", "Final P&L & Balance Sheet"],
     chaseCount: 0,
-    arnNumber: "ACK" + Math.floor(100000000000 + Math.random() * 900000000000),
-    officialUdin: "26022998C" + Math.floor(10000000 + Math.random() * 90000000),
-    filingDate: `${targetYear}-10-28`,
     pan,
-    clientApprovalStatus: "APPROVED",
+    clientApprovalStatus: "PENDING",
     penaltyNote: "Sec 234F ₹5,000 late fee + Sec 234A 1%/month interest"
   });
 

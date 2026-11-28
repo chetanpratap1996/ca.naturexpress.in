@@ -132,10 +132,22 @@ export function useTaxoData(isSandbox: boolean = false) {
       setIsLoading(false);
       return;
     }
+    if (typeof window !== "undefined") {
+      const hasLocalSession =
+        localStorage.getItem("bt_enterprise_session_v4") ||
+        localStorage.getItem("bt_auth_user");
+      if (!hasLocalSession) {
+        setIsLoading(false);
+        return;
+      }
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch("/api/data", {
         headers: getAuthHeaders(),
-        credentials: "include"
+        credentials: "include",
+        signal: controller.signal,
       });
       if (res.status === 401) {
         setTasks([]);
@@ -165,7 +177,13 @@ export function useTaxoData(isSandbox: boolean = false) {
           setPayConfigs(json.data.payToReleaseConfigs || []);
           try {
             if (typeof window !== "undefined") {
-              localStorage.setItem(SWR_CACHE_KEY, JSON.stringify(json.data));
+              const serialized = JSON.stringify(json.data);
+              // Stay well below 5MB localStorage quota when firms scale to 1,000+ clients
+              if (serialized.length < 2_000_000) {
+                localStorage.setItem(SWR_CACHE_KEY, serialized);
+              } else {
+                localStorage.removeItem(SWR_CACHE_KEY);
+              }
             }
           } catch {}
         }
@@ -173,6 +191,7 @@ export function useTaxoData(isSandbox: boolean = false) {
     } catch (err) {
       console.warn("Using local cached state, backend offline:", err);
     } finally {
+      clearTimeout(timeoutId);
       setIsLoading(false);
     }
   }, [isSandbox]);

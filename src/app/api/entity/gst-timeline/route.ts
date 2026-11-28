@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { lookupGstReturns } from "@/lib/gst/gstinApiClient";
+import { lookupGstReturns, normalizeGstReturnRecords } from "@/lib/gst/gstinApiClient";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
+import { enforceApiRole } from "@/lib/auth/serverAuth";
 
 export type FilingStatus = "FILED_ON_TIME" | "FILED_LATE" | "NOT_FILED" | "FUTURE" | "NOT_APPLICABLE";
 
@@ -142,6 +143,9 @@ function computeNextDueDates(now: Date): Array<{ returnType: string; period: str
 }
 
 export async function POST(request: NextRequest) {
+  const { errorResponse } = await enforceApiRole(request, ["PARTNER", "ARTICLE", "TEAM"]);
+  if (errorResponse) return errorResponse;
+
   let body: { gstin: string; months?: number };
   try {
     body = await request.json();
@@ -192,22 +196,16 @@ export async function POST(request: NextRequest) {
   const filedMap = new Map<string, { filingDate: string; arn: string; status: string }>();
   
   const processReturns = (data: any) => {
-    const returns = data?.returns || data?.data?.returns || [];
+    const returns = Array.isArray(data?.normalizedReturns)
+      ? data.normalizedReturns
+      : normalizeGstReturnRecords(data);
     for (const r of returns) {
-      const rawPeriod = String(r.returnPeriod || r.ret_prd || r.return_period || "").trim();
-      if (!rawPeriod) continue;
-      // Normalize period to MMYYYY
-      let normalizedPeriod = rawPeriod.replace(/[^0-9]/g, "");
-      if (normalizedPeriod.length !== 6) {
-        normalizedPeriod = rawPeriod;
-      }
-      const rawType = String(r.returnType || r.rtntype || r.return_type || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-      if (!rawType) continue;
-      const key = `${rawType}__${normalizedPeriod}`;
+      if (!r.periodKey || r.canonicalKind === "OTHER") continue;
+      const key = `${r.canonicalKind}__${r.periodKey}`;
       filedMap.set(key, {
-        filingDate: String(r.filingDate || r.dof || r.filing_date || ""),
-        arn: String(r.arn || ""),
-        status: String(r.filingStatus || r.status || r.filing_status || "").toUpperCase(),
+        filingDate: r.filingDate,
+        arn: r.arn,
+        status: r.filingStatus.toUpperCase(),
       });
     }
   };

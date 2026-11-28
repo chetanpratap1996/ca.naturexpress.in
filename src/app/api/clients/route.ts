@@ -12,6 +12,7 @@ import { hashSecret, normalizePhone10 } from "@/lib/auth/enterpriseAuth";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 import { parseCinStrict } from "@/lib/intelligence/registry/mcaEngine";
 import { reconcileGstinsWithPortal } from "@/lib/gst/gstReconcileServer";
+import { evaluateEntityThresholds } from "@/lib/config/entityDna";
 import crypto from "crypto";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +41,12 @@ function hydrateProfileFields(base: ClientEntity, prof?: any): ClientEntity {
   if (prof.cutoverDate) base.cutoverDate = prof.cutoverDate;
   if (prof.lastFiledPeriods) base.lastFiledPeriods = prof.lastFiledPeriods;
   if (prof.digitalTxnPct !== undefined) base.digitalTxnPct = Number(prof.digitalTxnPct);
+  if (prof.isProfession !== undefined) base.isProfession = Boolean(prof.isProfession);
+  if (prof.hasMsmeSuppliers !== undefined) base.hasMsmeSuppliers = Boolean(prof.hasMsmeSuppliers);
+  if (prof.paidUpCapitalCr !== undefined) base.paidUpCapitalCr = Number(prof.paidUpCapitalCr);
+  if (prof.totalBorrowingsCr !== undefined) base.totalBorrowingsCr = Number(prof.totalBorrowingsCr);
+  if (prof.isHoldingOrSubsidiaryOfPublic !== undefined) base.isHoldingOrSubsidiaryOfPublic = Boolean(prof.isHoldingOrSubsidiaryOfPublic);
+  if (prof.historicalMaxTurnoverCr !== undefined) base.historicalMaxTurnoverCr = Number(prof.historicalMaxTurnoverCr);
   if (prof.registeredAddress) base.registeredAddress = prof.registeredAddress;
   if (Array.isArray(prof.directors)) base.directors = prof.directors;
   if (Array.isArray(prof.bankAccounts)) base.bankAccounts = prof.bankAccounts;
@@ -121,11 +128,18 @@ export async function GET(req: NextRequest) {
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
-    const [{ rows: groupRows }, { rows: entityRows }, { rows: staffRows }, gstProfileRecs] = await Promise.all([
-      pool.query("SELECT * FROM public.client_groups WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
-      pool.query("SELECT * FROM public.client_entities WHERE firm_id = $1 ORDER BY created_at DESC", [firmId]),
-      pool.query("SELECT id, full_name FROM public.users WHERE firm_id = $1", [firmId]),
+    const page = Math.max(1, parseInt(req.nextUrl.searchParams.get("page") || "1", 10) || 1);
+    const rawLimit = parseInt(req.nextUrl.searchParams.get("limit") || "1500", 10) || 1500;
+    const limit = Math.min(2000, Math.max(1, rawLimit));
+    const offset = (page - 1) * limit;
+
+    const [{ rows: groupRows }, { rows: entityRows }, { rows: staffRows }, gstProfileRecs, { rows: dscRows }, { rows: credCountRows }] = await Promise.all([
+      pool.query("SELECT * FROM public.client_groups WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 1500", [firmId]),
+      pool.query("SELECT * FROM public.client_entities WHERE firm_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3", [firmId, limit, offset]),
+      pool.query("SELECT id, full_name FROM public.users WHERE firm_id = $1 LIMIT 500", [firmId]),
       listWorkspaceRecords<any>(firmId, "GST_CLIENT_PROFILE"),
+      pool.query("SELECT id, entity_id, holder_name, holder_pan, vault_slot, valid_till, token_type, checked_out_at FROM public.dsc_vault WHERE firm_id = $1 LIMIT 2000", [firmId]),
+      pool.query("SELECT entity_id, COUNT(*)::int AS cnt FROM public.portal_credentials WHERE firm_id = $1 GROUP BY entity_id", [firmId]),
     ]);
 
     const staffNameById = new Map<string, string>(staffRows.map((u: any) => [u.id, u.full_name]));
@@ -135,10 +149,37 @@ export async function GET(req: NextRequest) {
       if (eid) gstProfileMap.set(eid, r.payload);
     }
 
+    const dscByEntity = new Map<string, any[]>();
+    for (const d of dscRows) {
+      const arr = dscByEntity.get(d.entity_id) || [];
+      arr.push({
+        id: d.id,
+        holderName: d.holder_name,
+        holderPan: d.holder_pan,
+        lockerSlot: d.vault_slot || "Master Safe",
+        expiryDate: d.valid_till ? new Date(d.valid_till).toISOString().split("T")[0] : "",
+        tokenType: d.token_type || "ePass2003",
+        tokenProvider: d.token_type || "ePass2003",
+        custodyStatus: d.checked_out_at ? "CHECKED_OUT_TO_ARTICLE" : "IN_LOCKER",
+      });
+      dscByEntity.set(d.entity_id, arr);
+    }
+
+    const credCountByEntity = new Map<string, number>();
+    for (const c of credCountRows) {
+      credCountByEntity.set(c.entity_id, Number(c.cnt || 0));
+    }
+
     const groupMap = new Map(groupRows.map((g: any) => [g.id, g]));
     const clients = entityRows.map((e: any) => {
       const base = mapEntityRow(e, groupMap, staffNameById);
-      return hydrateProfileFields(base, gstProfileMap.get(e.id));
+      const hydrated = hydrateProfileFields(base, gstProfileMap.get(e.id));
+      const realDscs = dscByEntity.get(e.id);
+      if (realDscs && realDscs.length > 0) {
+        hydrated.dscVault = realDscs;
+      }
+      hydrated.portalCredentialsCount = credCountByEntity.get(e.id) ?? 0;
+      return hydrated;
     });
     const groups = groupRows.map((g: any) => ({
       id: g.id,
@@ -1020,6 +1061,12 @@ export async function PATCH(req: NextRequest) {
       body.cutoverDate !== undefined ||
       body.lastFiledPeriods !== undefined ||
       body.digitalTxnPct !== undefined ||
+      body.isProfession !== undefined ||
+      body.hasMsmeSuppliers !== undefined ||
+      body.paidUpCapitalCr !== undefined ||
+      body.totalBorrowingsCr !== undefined ||
+      body.isHoldingOrSubsidiaryOfPublic !== undefined ||
+      body.historicalMaxTurnoverCr !== undefined ||
       body.registeredAddress !== undefined ||
       Array.isArray(body.directors) ||
       Array.isArray(body.bankAccounts) ||
@@ -1040,6 +1087,12 @@ export async function PATCH(req: NextRequest) {
         cutoverDate: body.cutoverDate !== undefined ? body.cutoverDate : existingProf.cutoverDate,
         lastFiledPeriods: body.lastFiledPeriods !== undefined ? body.lastFiledPeriods : existingProf.lastFiledPeriods,
         digitalTxnPct: body.digitalTxnPct !== undefined ? Number(body.digitalTxnPct) : existingProf.digitalTxnPct,
+        isProfession: body.isProfession !== undefined ? Boolean(body.isProfession) : existingProf.isProfession,
+        hasMsmeSuppliers: body.hasMsmeSuppliers !== undefined ? Boolean(body.hasMsmeSuppliers) : existingProf.hasMsmeSuppliers,
+        paidUpCapitalCr: body.paidUpCapitalCr !== undefined ? Number(body.paidUpCapitalCr) : existingProf.paidUpCapitalCr,
+        totalBorrowingsCr: body.totalBorrowingsCr !== undefined ? Number(body.totalBorrowingsCr) : existingProf.totalBorrowingsCr,
+        isHoldingOrSubsidiaryOfPublic: body.isHoldingOrSubsidiaryOfPublic !== undefined ? Boolean(body.isHoldingOrSubsidiaryOfPublic) : existingProf.isHoldingOrSubsidiaryOfPublic,
+        historicalMaxTurnoverCr: body.historicalMaxTurnoverCr !== undefined ? Number(body.historicalMaxTurnoverCr) : existingProf.historicalMaxTurnoverCr,
         registeredAddress: body.registeredAddress !== undefined ? body.registeredAddress : existingProf.registeredAddress,
         directors: Array.isArray(body.directors) ? body.directors : existingProf.directors,
         bankAccounts: Array.isArray(body.bankAccounts) ? body.bankAccounts : existingProf.bankAccounts,
@@ -1055,6 +1108,76 @@ export async function PATCH(req: NextRequest) {
         payload: nextProfile,
       });
       hydrateProfileFields(updated, nextProfile);
+
+      // Event-driven statutory task propagation when Client DNA / Thresholds change
+      const evalResult = evaluateEntityThresholds(
+        Number(updated.turnoverCr || 0),
+        updated.digitalTxnPct !== undefined ? 100 - updated.digitalTxnPct : undefined,
+        updated.hasMsmeSuppliers,
+        updated.type,
+        {
+          digitalTxnPct: updated.digitalTxnPct,
+          isProfession: updated.isProfession,
+          paidUpCapitalCr: updated.paidUpCapitalCr,
+          totalBorrowingsCr: updated.totalBorrowingsCr,
+          isHoldingOrSubsidiaryOfPublic: updated.isHoldingOrSubsidiaryOfPublic,
+          historicalMaxTurnoverCr: updated.historicalMaxTurnoverCr,
+          hasMsmeSuppliers: updated.hasMsmeSuppliers,
+        }
+      );
+
+      const autoTasksToEnsure: Array<{ category: string; title: string; period: string; dueDate: string; priority: string; penaltyRisk: number; dailyPenalty: number }> = [];
+      if (evalResult.taxAuditApplicable) {
+        autoTasksToEnsure.push({
+          category: "TAX_AUDIT",
+          title: "Form 3CD Tax Audit u/s 44AB",
+          period: "FY 2026-27",
+          dueDate: "2027-09-30",
+          priority: "HIGH",
+          penaltyRisk: 150000,
+          dailyPenalty: 0,
+        });
+      }
+      if (updated.hasMsmeSuppliers && (updated.type === "PVT_LTD" || updated.type === "PUBLIC_LTD")) {
+        autoTasksToEnsure.push({
+          category: "ROC_MCA",
+          title: "MSME-1 Half-Yearly Return",
+          period: "Oct-Mar FY 2026-27",
+          dueDate: "2027-04-30",
+          priority: "MEDIUM",
+          penaltyRisk: 20000,
+          dailyPenalty: 0,
+        });
+      }
+      if (Array.isArray(updated.directors) && updated.directors.some((d: any) => d.dir3KycStatus === "OVERDUE" || d.dir3KycStatus === "DEACTIVATED")) {
+        autoTasksToEnsure.push({
+          category: "ROC_MCA",
+          title: "DIR-3 KYC Urgent Reactivation",
+          period: "FY 2026-27",
+          dueDate: new Date().toISOString().split("T")[0],
+          priority: "CRITICAL",
+          penaltyRisk: 5000,
+          dailyPenalty: 0,
+        });
+      }
+
+      if (autoTasksToEnsure.length > 0) {
+        const existingTasksRes = await pool.query(
+          "SELECT title FROM public.compliance_tasks WHERE firm_id = $1 AND entity_id = $2",
+          [firmId, clientId]
+        );
+        const existingTitles = new Set(existingTasksRes.rows.map((r: any) => String(r.title).toLowerCase()));
+        for (const t of autoTasksToEnsure) {
+          if (!existingTitles.has(t.title.toLowerCase())) {
+            await pool.query(
+              `INSERT INTO public.compliance_tasks (
+                firm_id, entity_id, category, title, period, due_date, status, priority, penalty_risk, accruing_daily_penalty, missing_docs_list
+              ) VALUES ($1, $2, $3::compliance_category, $4, $5, $6, 'DOCUMENTS_AWAITED'::workflow_status, $7::task_priority, $8, $9, '[]'::jsonb)`,
+              [firmId, clientId, t.category, t.title, t.period, t.dueDate, t.priority, t.penaltyRisk, t.dailyPenalty]
+            );
+          }
+        }
+      }
 
       // Also generate catch-up compliance tasks for any newly detected unfiled GST returns
       if (Array.isArray(body.gstHistory)) {

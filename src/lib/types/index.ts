@@ -155,7 +155,13 @@ export interface ClientEntity {
   cin?: string;
   tan?: string;
   turnoverCr: number;
+  historicalMaxTurnoverCr?: number;
   digitalTxnPct?: number;
+  isProfession?: boolean;
+  hasMsmeSuppliers?: boolean;
+  totalBorrowingsCr?: number;
+  isHoldingOrSubsidiaryOfPublic?: boolean;
+  portalCredentialsCount?: number;
   partnerInCharge: string;
   partnerInChargeId?: string;
   assignedArticle: string;
@@ -251,6 +257,7 @@ export interface NoticeRecord {
   gstin?: string;
   submittedAt?: string;
   acknowledgementNo?: string;
+  outcome?: "PENDING" | "DROPPED" | "PARTIAL_RELIEF" | "APPEAL_FILED";
   adjournmentHistory?: { requestedDate: string; reason: string; grantStatus: "PENDING" | "GRANTED" }[];
 }
 

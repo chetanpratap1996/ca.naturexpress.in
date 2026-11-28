@@ -5,9 +5,11 @@
 
 import { 
   SCHEDULE3_HEADS, 
-  Schedule3HeadDefinition, 
   getSchedule3HeadById,
-  Schedule3StatementType 
+} from "@/lib/config/schedule3Taxonomy";
+import type {
+  Schedule3HeadDefinition,
+  Schedule3StatementType,
 } from "@/lib/config/schedule3Taxonomy";
 
 export interface ParsedTbRow {
@@ -212,6 +214,16 @@ export function autoMapLedgerToSchedule3(
   };
 }
 
+function decodeXmlText(s: string): string {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
 // ----------------------------------------------------------------------------
 // TALLY XML PARSER
 // ----------------------------------------------------------------------------
@@ -226,10 +238,10 @@ export function parseTallyXmlContent(xmlContent: string): TbParseResult {
 
     while ((match = ledgerRegex.exec(xmlContent)) !== null) {
       const ledgerBlock = match[0];
-      const ledgerName = match[2];
+      const ledgerName = decodeXmlText(match[2]);
 
       const parentMatch = /<PARENT>([\s\S]*?)<\/PARENT>/i.exec(ledgerBlock);
-      const tallyParent = parentMatch ? parentMatch[1].trim() : "Primary";
+      const tallyParent = parentMatch ? decodeXmlText(parentMatch[1]) : "Primary";
 
       const openMatch = /<OPENINGBALANCE>([\s\S]*?)<\/OPENINGBALANCE>/i.exec(ledgerBlock);
       const closeMatch = /<CLOSINGBALANCE>([\s\S]*?)<\/CLOSINGBALANCE>/i.exec(ledgerBlock);

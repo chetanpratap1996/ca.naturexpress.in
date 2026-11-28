@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import {
   resolveFirmUuid,
@@ -7,7 +8,27 @@ import {
   upsertWorkspaceRecord,
   appendPgAuditLog,
 } from "@/lib/server/pgHelpers";
-import { lookupGstin, lookupGstReturns, fetchGstr2bFromApi } from "@/lib/gst/gstinApiClient";
+import {
+  lookupGstin,
+  lookupGstReturns,
+  lookupPanGstins,
+  createVendorWatchlist,
+  listVendorWatchlists,
+  requestGstPortalOtp,
+  verifyGstPortalOtp,
+  generateGstr2bFromApi,
+  fetchGstr2aFromApi,
+  fetchGstr2bFromApi,
+  normalizeGstReturnRecords,
+  type NormalizedGstReturnItem,
+} from "@/lib/gst/gstinApiClient";
+import {
+  getGstApiCache,
+  getRecordedGstApiCredits,
+  GST_CACHE_TTL,
+  recordGstApiCredits,
+  setGstApiCache,
+} from "@/lib/gst/gstApiCache";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
 import { parseOfficialGstr2bJson } from "@/lib/parsers/gstr2bParser";
 import { getPeriodsForFy } from "@/lib/gst/gstClientFetch";
@@ -45,6 +66,8 @@ function normalizeGstnPeriodToLabel(rawPeriod: string): string {
 export async function POST(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
   if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "gst");
+  if (toolError) return toolError;
 
   try {
     const body = await req.json();
@@ -52,18 +75,56 @@ export async function POST(req: NextRequest) {
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
 
-    // 1. TWO-WAY LIVE GSTN RETURN STATUS SYNC -> UPDATE FILED + BACKFILL UNFILED
+    // 0. READ RECORDED GSTIN API CREDITS (0 API cost)
+    if (action === "GET_API_CREDITS") {
+      const creditInfo = await getRecordedGstApiCredits(firmId);
+      return NextResponse.json({
+        success: true,
+        ...creditInfo,
+      });
+    }
+
+    // 1. TWO-WAY LIVE GSTN RETURN STATUS SYNC -> UPDATE FILED + BACKFILL UNFILED (supports multi-FY)
     if (action === "SYNC_FILING_STATUS") {
-      const fy = String(body.fy || getCurrentIndianFy());
+      const defaultFy = getCurrentIndianFy();
+      const fys: string[] = Array.isArray(body.fys) && body.fys.length > 0
+        ? body.fys.map((x: any) => String(x).trim()).filter(Boolean)
+        : [String(body.fy || defaultFy)];
+      const forceRefresh = Boolean(body.forceRefresh);
       const targetGstin = body.gstin ? String(body.gstin).trim().toUpperCase() : undefined;
       const entityId = body.entityId ? String(body.entityId).trim() : undefined;
 
-      const result = await reconcileGstinsWithPortal({
-        firmId,
-        fy,
-        entityId,
-        targetGstin,
-      });
+      let totalSynced = 0;
+      let totalUpdated = 0;
+      let totalBacklog = 0;
+      let totalCacheHits = 0;
+      let latestCredits: number | null = null;
+      const allErrors: string[] = [];
+
+      for (const fyItem of fys) {
+        const res = await reconcileGstinsWithPortal({
+          firmId,
+          fy: fyItem,
+          entityId,
+          targetGstin,
+          forceRefresh,
+        });
+        totalSynced = Math.max(totalSynced, res.syncedGstins);
+        totalUpdated += res.updatedTasks;
+        totalBacklog += res.createdBacklogTasks;
+        totalCacheHits += res.cacheHits || 0;
+        if (typeof res.creditsRemaining === "number") {
+          latestCredits = res.creditsRemaining;
+        }
+        if (res.errors.length > 0) {
+          allErrors.push(...res.errors.map((e) => `[${fyItem}] ${e}`));
+        }
+      }
+
+      if (latestCredits === null) {
+        const rec = await getRecordedGstApiCredits(firmId);
+        latestCredits = rec.creditsRemaining;
+      }
 
       await appendPgAuditLog({
         firmId,
@@ -72,13 +133,19 @@ export async function POST(req: NextRequest) {
         actorRole: auth.role || "PARTNER",
         entityName: targetGstin || "Firm-Wide GSTINs",
         action: "GSTN_FILING_SYNC",
-        details: `Synced ${result.syncedGstins} GSTIN(s) via GSTN API for FY ${fy}; auto-marked ${result.updatedTasks} filed, backfilled ${result.createdBacklogTasks} unfiled backlog task(s).`,
+        details: `Synced ${totalSynced} GSTIN(s) for FY ${fys.join(", ")} (cacheHits=${totalCacheHits}); marked ${totalUpdated} filed, backfilled ${totalBacklog} unfiled backlog task(s).`,
         category: "COMPLIANCE",
       });
 
       return NextResponse.json({
         success: true,
-        ...result,
+        syncedGstins: totalSynced,
+        updatedTasks: totalUpdated,
+        createdBacklogTasks: totalBacklog,
+        cacheHits: totalCacheHits,
+        creditsRemaining: latestCredits,
+        fysSynced: fys,
+        errors: allErrors,
       });
     }
 
@@ -150,7 +217,12 @@ export async function POST(req: NextRequest) {
             : getExpectedReturnPeriodsForFy(fy, now, rec.registrationDate, isComposition);
 
         if (filedUpToKey > 0) {
-          mergedHist = mergedHist.filter((h) => (h.gstin || "").trim().toUpperCase() !== cleanG);
+          // Preserve real GSTN ARNs; only replace prior manual takeover placeholders or earlier periods
+          mergedHist = mergedHist.filter(
+            (h) =>
+              (h.gstin || "").trim().toUpperCase() !== cleanG ||
+              (h.arn && h.arn !== "FILED_PRIOR_TAKEOVER")
+          );
         }
 
         for (const periodLabel of expectedPeriods) {
@@ -288,19 +360,62 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // 2A. GST PORTAL OTP CONNECTION (1-time authorization for GSTR-2A / 2B)
+    if (action === "CONNECT_OTP_REQUEST") {
+      const gstin = String(body.gstin || "").trim().toUpperCase();
+      const gstUsername = String(body.gstUsername || "").trim();
+      const otpRes = await requestGstPortalOtp({ gstin, gstUsername });
+      return NextResponse.json(otpRes, { status: otpRes?.success ? 200 : 400 });
+    }
+
+    if (action === "CONNECT_OTP_VERIFY") {
+      const gstin = String(body.gstin || "").trim().toUpperCase();
+      const otp = String(body.otp || "").trim();
+      const verifyRes = await verifyGstPortalOtp({ gstin, otp });
+      return NextResponse.json(verifyRes, { status: verifyRes?.success ? 200 : 400 });
+    }
+
+    if (action === "GENERATE_2B") {
+      const gstin = String(body.gstin || "").trim().toUpperCase();
+      const returnPeriod = String(body.returnPeriod || "").trim();
+      const testMode = Boolean(body.testMode);
+      const genRes = await generateGstr2bFromApi({ gstin, returnPeriod, testMode });
+      return NextResponse.json(genRes, { status: genRes?.success ? 200 : 400 });
+    }
+
+    if (action === "FETCH_2A") {
+      const gstin = String(body.gstin || "").trim().toUpperCase();
+      const returnPeriod = String(body.returnPeriod || "").trim();
+      const testMode = Boolean(body.testMode);
+      const res2a = await fetchGstr2aFromApi({ gstin, returnPeriod, testMode });
+      if (typeof res2a?.creditsRemaining === "number") {
+        await recordGstApiCredits(firmId, res2a.creditsRemaining);
+      }
+      return NextResponse.json(res2a, { status: res2a?.success ? 200 : 400 });
+    }
+
     // 2. LIVE GSTR-2B API FETCH (gstinapi.in GSP)
     if (action === "FETCH_2B") {
       const gstin = String(body.gstin || "").trim().toUpperCase();
       const returnPeriod = String(body.returnPeriod || "").trim(); // MMYYYY
+      const testMode = Boolean(body.testMode);
       if (!gstin || !returnPeriod) {
         return NextResponse.json({ success: false, error: "gstin and returnPeriod (MMYYYY) required." }, { status: 400 });
       }
-      const apiRes = await fetchGstr2bFromApi({ gstin, returnPeriod });
+      const apiRes = await fetchGstr2bFromApi({ gstin, returnPeriod, testMode });
+      if (typeof apiRes?.creditsRemaining === "number") {
+        await recordGstApiCredits(firmId, apiRes.creditsRemaining);
+      }
       if (!apiRes?.success) {
+        const errText = String(apiRes?.error || apiRes?.message || apiRes?.code || "");
+        const requiresOtp =
+          /NOT_CONNECTED|OTP|UNAUTHORIZED|SESSION|CONNECT/i.test(errText) ||
+          apiRes?.status === 409;
         return NextResponse.json(
           {
             success: false,
-            error: apiRes?.error || apiRes?.message || "GSTR-2B GSP API requires taxpayer OTP authorization on GST Portal.",
+            requiresOtp,
+            error: errText || "GSTR-2B GSP API requires taxpayer OTP authorization on GST Portal.",
             raw: apiRes,
           },
           { status: 400 }
@@ -312,6 +427,7 @@ export async function POST(req: NextRequest) {
         invoices: parsed.invoices,
         totalInvoices: parsed.totalInvoices,
         totalTax: parsed.totalTax,
+        creditsRemaining: apiRes.creditsRemaining,
         errors: parsed.errors,
       });
     }
@@ -334,9 +450,11 @@ export async function POST(req: NextRequest) {
           continue;
         }
         const retRes = await lookupGstReturns(check.cleanGstin, fy);
-        const retList: any[] = retRes?.returns || retRes?.data?.returns || [];
-        const r1 = retList.filter((r) => String(r.returnType || "").includes("1"));
-        const r3b = retList.filter((r) => String(r.returnType || "").includes("3B"));
+        const retList: NormalizedGstReturnItem[] = Array.isArray(retRes?.normalizedReturns)
+          ? retRes.normalizedReturns
+          : normalizeGstReturnRecords(retRes);
+        const r1 = retList.filter((r) => r.canonicalKind === "GSTR1");
+        const r3b = retList.filter((r) => r.canonicalKind === "GSTR3B");
 
         const stRaw = String(res.data.status || "").toUpperCase();
         const normStatus = stRaw.includes("CANCEL")
@@ -349,14 +467,53 @@ export async function POST(req: NextRequest) {
           status: normStatus,
           legalName: res.data.legalName,
           regDate: res.data.registrationDate,
-          gstr1Filed: r1.filter((r) => String(r.filingStatus || "").toUpperCase().includes("FILED")).length,
+          gstr1Filed: r1.filter((r) => r.isFiled).length,
           gstr1Total: r1.length || undefined,
-          gstr3bFiled: r3b.filter((r) => String(r.filingStatus || "").toUpperCase().includes("FILED")).length,
+          gstr3bFiled: r3b.filter((r) => r.isFiled).length,
           gstr3bTotal: r3b.length || undefined,
         };
       }
 
       return NextResponse.json({ success: true, results });
+    }
+
+    // 3B. PAN -> ALL-INDIA GSTIN AUTO-DISCOVERY (Cached 24h)
+    if (action === "PAN_DISCOVER_GSTINS") {
+      const pan = String(body.pan || "").trim().toUpperCase();
+      const forceRefresh = Boolean(body.forceRefresh);
+      if (!pan) {
+        return NextResponse.json({ success: false, error: "pan is required." }, { status: 400 });
+      }
+      const cacheKey = `PAN:${pan}`;
+      if (!forceRefresh) {
+        const cached = await getGstApiCache<any>(firmId, cacheKey);
+        if (cached?.data) {
+          return NextResponse.json({ ...cached.data, fromCache: true });
+        }
+      }
+      const panRes = await lookupPanGstins(pan);
+      if (panRes.success) {
+        await setGstApiCache(firmId, cacheKey, panRes, GST_CACHE_TTL.PAN_MS, body.entityId || null);
+        await recordGstApiCredits(firmId, panRes.creditsRemaining);
+      }
+      return NextResponse.json(panRes, { status: panRes.success ? 200 : 400 });
+    }
+
+    // 3C. VENDOR MONITORING WATCHLISTS
+    if (action === "WATCHLIST_ADD") {
+      const name = String(body.name || "Firm Critical Vendors").trim();
+      const gstins: string[] = Array.isArray(body.gstins) ? body.gstins : [];
+      const frequency = (body.frequency as "daily" | "weekly" | "monthly") || "weekly";
+      if (gstins.length === 0) {
+        return NextResponse.json({ success: false, error: "At least one GSTIN is required." }, { status: 400 });
+      }
+      const wlRes = await createVendorWatchlist({ name, gstins, frequency });
+      return NextResponse.json(wlRes, { status: wlRes?.success ? 200 : 400 });
+    }
+
+    if (action === "WATCHLIST_LIST") {
+      const wlRes = await listVendorWatchlists();
+      return NextResponse.json(wlRes, { status: wlRes?.success ? 200 : 400 });
     }
 
     // 4. FIRM-WIDE BATCH GST PIPELINE SUMMARY

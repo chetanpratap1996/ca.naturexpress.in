@@ -4,7 +4,7 @@
  * Converts raw ITD information into structured AisRecord and SftEngine inputs.
  */
 
-import { AisRecord } from "@/components/firm/Ais26asAnalyzer";
+import type { AisRecord } from "@/components/firm/Ais26asAnalyzer";
 
 export interface AisParseResult {
   success: boolean;

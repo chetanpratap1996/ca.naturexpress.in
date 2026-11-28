@@ -46,36 +46,43 @@ export const ReconciliationAnnexureModal: React.FC<ReconciliationAnnexureModalPr
   onClose,
   clientName,
   pan,
-  gstin = "23AABCA8891D1Z4",
+  gstin = "",
   demandAmount,
   onInsertAnnexureIntoDraft
 }) => {
-  const [rows, setRows] = useState<AnnexureRow[]>([
-    {
-      id: "annex-1",
-      supplierGstin: "23AABCP8819L1Z2",
-      supplierName: "Prithvi Precision Tooling Pvt Ltd",
-      invoiceNo: "INV-2024-889",
-      invoiceDate: "2024-08-12",
-      taxableValue: 850000,
-      taxAmount: 153000,
-      gstr1FilingDate: "2024-11-10",
-      reconciliationStatus: "TIMING_DIFFERENCE",
-      statutoryDefense: "Supplier filed GSTR-1 in subsequent tax period. Suncraft Energy (Calcutta HC) applies."
-    },
-    {
-      id: "annex-2",
-      supplierGstin: "27AABCS7712M1Z8",
-      supplierName: "Symphony Industrial Lubes LLP",
-      invoiceNo: "SL-4412",
-      invoiceDate: "2024-09-05",
-      taxableValue: 511111,
-      taxAmount: 92000,
-      gstr1FilingDate: "2024-10-24",
-      reconciliationStatus: "TAX_PAID_BY_SUPPLIER",
-      statutoryDefense: "Tax discharged by vendor with late fees. No revenue loss under Bharti Airtel (SC)."
-    }
-  ]);
+  const [rows, setRows] = useState<AnnexureRow[]>([]);
+  const [newSupplierGstin, setNewSupplierGstin] = useState("");
+  const [newSupplierName, setNewSupplierName] = useState("");
+  const [newInvoiceNo, setNewInvoiceNo] = useState("");
+  const [newInvoiceDate, setNewInvoiceDate] = useState("");
+  const [newTaxable, setNewTaxable] = useState("");
+  const [newTax, setNewTax] = useState("");
+  const [newReason, setNewReason] = useState("Supplier filed GSTR-1 in subsequent period (timing difference).");
+
+  const handleAddRow = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSupplierName.trim() || !newInvoiceNo.trim()) return;
+    setRows((prev) => [
+      ...prev,
+      {
+        id: `annex-${Date.now()}`,
+        supplierGstin: newSupplierGstin.trim().toUpperCase(),
+        supplierName: newSupplierName.trim(),
+        invoiceNo: newInvoiceNo.trim(),
+        invoiceDate: newInvoiceDate || new Date().toISOString().split("T")[0],
+        taxableValue: Number(newTaxable) || 0,
+        taxAmount: Number(newTax) || 0,
+        gstr1FilingDate: new Date().toISOString().split("T")[0],
+        reconciliationStatus: "TIMING_DIFFERENCE",
+        statutoryDefense: newReason.trim(),
+      },
+    ]);
+    setNewSupplierGstin("");
+    setNewSupplierName("");
+    setNewInvoiceNo("");
+    setNewTaxable("");
+    setNewTax("");
+  };
 
   if (!isOpen) return null;
 
@@ -173,8 +180,25 @@ export const ReconciliationAnnexureModal: React.FC<ReconciliationAnnexureModalPr
           </div>
         </div>
 
+        {/* Quick Add Invoice Row */}
+        <form onSubmit={handleAddRow} className="grid grid-cols-2 sm:grid-cols-6 gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs shrink-0">
+          <input type="text" value={newSupplierGstin} onChange={e => setNewSupplierGstin(e.target.value)} placeholder="Supplier GSTIN" className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono" />
+          <input type="text" required value={newSupplierName} onChange={e => setNewSupplierName(e.target.value)} placeholder="Supplier Name *" className="bg-white border border-slate-300 rounded-lg px-2 py-1.5" />
+          <input type="text" required value={newInvoiceNo} onChange={e => setNewInvoiceNo(e.target.value)} placeholder="Invoice No *" className="bg-white border border-slate-300 rounded-lg px-2 py-1.5" />
+          <input type="date" value={newInvoiceDate} onChange={e => setNewInvoiceDate(e.target.value)} className="bg-white border border-slate-300 rounded-lg px-2 py-1.5" />
+          <input type="number" min={0} value={newTax} onChange={e => setNewTax(e.target.value)} placeholder="Tax Diff (₹)" className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono" />
+          <button type="submit" className="bg-slate-900 hover:bg-black text-white font-semibold rounded-lg px-3 py-1.5 flex items-center justify-center gap-1">
+            <Plus className="w-3.5 h-3.5" /> Add
+          </button>
+        </form>
+
         {/* Table Content */}
         <div className="flex-1 overflow-auto border border-slate-200 rounded-2xl">
+          {rows.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              No reconciliation rows added yet. Add supplier invoice differences above to compile Annexure A.
+            </div>
+          ) : (
           <table className="w-full text-left text-xs border-collapse">
             <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] font-bold border-b border-slate-200 tracking-wider">
               <tr>
@@ -213,6 +237,7 @@ export const ReconciliationAnnexureModal: React.FC<ReconciliationAnnexureModalPr
               ))}
             </tbody>
           </table>
+          )}
         </div>
 
         {/* Footer */}

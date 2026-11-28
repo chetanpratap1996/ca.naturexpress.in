@@ -1,468 +1,396 @@
 'use client';
 
-import React, { useState } from 'react';
-import { 
-  ClipboardCheck, 
-  Sparkles, 
-  FileText, 
-  ShieldAlert, 
-  Layers, 
-  Printer, 
-  TrendingUp, 
-  Calendar,
-  AlertTriangle,
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  ClipboardCheck,
+  ShieldAlert,
+  Layers,
+  TrendingUp,
+  Download,
   CheckCircle2,
-  DollarSign,
-  Download
+  Save,
 } from 'lucide-react';
 import { useClientContext } from '@/lib/context/ClientContext';
 import { UniversalClientSelector } from '@/components/shared/UniversalClientSelector';
 import { ClientGateEmptyState } from '@/components/shared/ClientGateEmptyState';
-import { readClientTaxBridge, syncClientTaxBridgeFromServer, TAX_BRIDGE_EVENT } from '@/lib/taxAudit/clientTaxBridge';
-import { 
-  IcdsClause13AuditReport, 
-  SAMPLE_ICDS_REPORT 
-} from '@/lib/taxAudit/icdsEngine';
-import { 
-  Clause21SummaryReport, 
-  SAMPLE_CLAUSE_21_REPORT 
-} from '@/lib/taxAudit/clause21DisallowanceEngine';
-import { 
-  Clause26AuditReport, 
-  SAMPLE_CLAUSE_26_DATA 
-} from '@/lib/taxAudit/clause26Sec43bEngine';
+import {
+  readClientTaxBridge,
+  syncClientTaxBridgeFromServer,
+  writeClientTaxBridge,
+  logTaxAuditOverride,
+  TAX_BRIDGE_EVENT,
+} from '@/lib/taxAudit/clientTaxBridge';
+import { PreAuditRadarBar } from '@/components/taxAudit/PreAuditRadarBar';
 import { Form3cdClause31Workbench } from '@/components/taxAudit/Form3cdClause31Workbench';
-import { 
-  Clause32SummaryReport, 
-  SAMPLE_CLAUSE_32_RECORDS 
-} from '@/lib/taxAudit/clause32LossMatrixEngine';
-import { 
-  Clause40RatiosReport, 
-  SAMPLE_CLAUSE_40_REPORT 
-} from '@/lib/taxAudit/clause40RatiosEngine';
 import { toast } from '@/components/shared/ToastNotification';
+import { formatCurrencyINR } from '@/lib/utils';
+import { DEFAULT_FIRM_BRANDING } from '@/lib/config/branding';
+
+interface EditableClause {
+  clauseNo: string;
+  title: string;
+  section: string;
+  status: 'COMPLIANT' | 'QUALIFIED' | 'NOT_APPLICABLE';
+  disallowanceAmount: number;
+  notes: string;
+}
+
+const DEFAULT_3CD_CLAUSES: EditableClause[] = [
+  { clauseNo: '13(d)', title: 'ICDS Adjustments (I to X)', section: 'Sec 145', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '21(a)', title: 'Penalties, Fines & Personal Expenses', section: 'Sec 37(1)', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '21(b)', title: 'TDS Non-Deduction Disallowance (30%)', section: 'Sec 40(a)(ia)', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '21(d)', title: 'Cash Expenditure > ₹10,000', section: 'Sec 40A(3)', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '22', title: 'MSME Micro & Small Enterprise Dues > 45d', section: 'Sec 43B(h)', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '26', title: 'Statutory Dues Paid Post Due Date', section: 'Sec 43B', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '34', title: 'TDS/TCS Compliance & Late Interest', section: 'Sec 201(1A)', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+  { clauseNo: '44', title: 'GST Registered vs Unregistered Breakup', section: 'Clause 44', status: 'COMPLIANT', disallowanceAmount: 0, notes: '' },
+];
 
 export function PillarThreeTaxAuditWorkbench() {
   const { selectedClient, selectedAy, selectedFy, isFirmWideView } = useClientContext();
-  const [activeTab, setActiveTab] = useState<'ICDS_CLAUSE13' | 'DISALLOWANCES_CLAUSE21' | 'STATUTORY_DUES_SEC43B' | 'CASH_LOANS_CLAUSE31' | 'LOSS_MATRIX_RATIOS'>('ICDS_CLAUSE13');
-
-  // State
+  const [activeTab, setActiveTab] = useState<'CLAUSES' | 'CLAUSE_31' | 'CLAUSE_44' | 'RATIOS' | 'AUDIT_TRAIL'>('CLAUSES');
   const [bridgeVersion, setBridgeVersion] = useState(0);
-  React.useEffect(() => {
-    if (!selectedClient || isFirmWideView) return;
-    syncClientTaxBridgeFromServer(selectedClient.id, selectedAy);
-    const onBridge = () => setBridgeVersion(v => v + 1);
+  const [clauses, setClauses] = useState<EditableClause[]>(DEFAULT_3CD_CLAUSES);
+  const [regExp44, setRegExp44] = useState(0);
+  const [unregExp44, setUnregExp44] = useState(0);
+
+  useEffect(() => {
+    const onBridge = () => setBridgeVersion((v) => v + 1);
     window.addEventListener(TAX_BRIDGE_EVENT, onBridge);
     return () => window.removeEventListener(TAX_BRIDGE_EVENT, onBridge);
-  }, [selectedClient, isFirmWideView, selectedAy]);
-  const bridge = selectedClient && !isFirmWideView ? readClientTaxBridge(selectedClient.id, selectedAy) : null;
-  void bridgeVersion;
-  const [icdsReport] = useState<IcdsClause13AuditReport>({ assessmentYear: selectedAy || '', totalIncreaseInProfit: 0, totalDecreaseInProfit: 0, netAdjustmentToTaxableProfit: 0, standards: [] });
-  const pen37 = bridge?.penaltyDisallowance37 || 0;
-  const cash40a3 = bridge?.bankCashOver10k40A3 || 0;
-  const clause21Report: Clause21SummaryReport = { assessmentYear: selectedAy || '', totalSec40aIaDisallowance: 0, totalSec40A3CashDisallowance: cash40a3, totalSec40A2bRelatedPartyExcess: 0, totalPenaltiesAndCsrDisallowance: pen37, grandTotalDisallowances: pen37 + cash40a3, items: [] };
-  const [clause26Report] = useState<Clause26AuditReport>({ assessmentYear: selectedAy || '', totalStatutoryLiabilities31stMarch: 0, totalPaidBeforeItrDueDate: 0, totalDisallowedUnderSec43B: 0, dues: [] });
-  const [clause32Report] = useState<Clause32SummaryReport>({ currentAssessmentYear: selectedAy || '', totalBusinessLossCarriedForward: 0, totalUnabsorbedDepreciationCarriedForward: 0, totalCapitalLossesCarriedForward: 0, totalLossLapsedThisYear: 0, records: [] });
-  const clause40Report: Clause40RatiosReport = { currentFinancialYear: selectedFy || '', precedingFinancialYear: '', currentTurnoverInr: bridge?.revenueFromOperations || 0, precedingTurnoverInr: 0, ratios: [] };
+  }, []);
 
-  const handleExportForm3CdJson = () => {
-    const pan = selectedClient?.pan || "AANCP9915B";
-    const name = selectedClient?.name || "Client Assessee";
-    const ay = selectedAy || "2026-27";
-    const payload = {
-      form: "3CD",
-      assessmentYear: ay,
-      pan,
-      assesseeName: name,
-      section44AB: true,
-      clause13d: {
-        totalIncrease: icdsReport.totalIncreaseInProfit,
-        totalDecrease: icdsReport.totalDecreaseInProfit,
-        netAdjustment: icdsReport.netAdjustmentToTaxableProfit,
-        standards: icdsReport.standards
-      },
-      clause21: {
-        totalDisallowances: clause21Report.grandTotalDisallowances,
-        breakdown: clause21Report.items
-      },
-      clause26: {
-        sec43bSummary: clause26Report
-      },
-      auditCertification: {
-        auditorName: "CA Gunjan Jain (FCA)",
-        frn: "022998C",
-        timestamp: new Date().toISOString()
+  useEffect(() => {
+    if (!selectedClient || isFirmWideView) return;
+    const applyBridge = (b: ReturnType<typeof readClientTaxBridge>) => {
+      if (Array.isArray(b.form3cdClauses) && b.form3cdClauses.length > 0) {
+        setClauses(b.form3cdClauses);
+      } else {
+        // Seed initial auto-detected disallowances from Schedule III + Bank Parser
+        setClauses(
+          DEFAULT_3CD_CLAUSES.map((c) => {
+            if (c.clauseNo === '21(a)' && b.penaltyDisallowance37) {
+              return { ...c, disallowanceAmount: b.penaltyDisallowance37, status: 'QUALIFIED', notes: 'Auto-pulled from Schedule III TB' };
+            }
+            if (c.clauseNo === '21(d)' && b.bankCashOver10k40A3) {
+              return { ...c, disallowanceAmount: b.bankCashOver10k40A3, status: 'QUALIFIED', notes: 'Auto-pulled from Bank Statement Parser' };
+            }
+            return c;
+          })
+        );
       }
+      setRegExp44(b.gstRegisteredExpense44 || 0);
+      setUnregExp44(b.gstUnregisteredExpense44 || 0);
     };
+    applyBridge(readClientTaxBridge(selectedClient.id, selectedAy));
+    syncClientTaxBridgeFromServer(selectedClient.id, selectedAy).then(applyBridge);
+  }, [selectedClient, isFirmWideView, selectedAy]);
 
-    const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(payload, null, 2))}`;
-    const downloadAnchor = document.createElement("a");
-    downloadAnchor.setAttribute("href", jsonString);
-    downloadAnchor.setAttribute("download", `Form3CD_${pan}_AY_${ay}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+  const bridge = useMemo(() => {
+    void bridgeVersion;
+    if (!selectedClient || isFirmWideView) return null;
+    return readClientTaxBridge(selectedClient.id, selectedAy);
+  }, [selectedClient, isFirmWideView, selectedAy, bridgeVersion]);
 
-    toast.success("Form 3CD Exported", `Downloaded Form3CD_${pan}_AY_${ay}.json ready for Income Tax portal.`);
-  };
+  const totalDisallowances = useMemo(
+    () => clauses.reduce((s, c) => s + (Number(c.disallowanceAmount) || 0), 0),
+    [clauses]
+  );
 
   if (!selectedClient || isFirmWideView) {
     return (
       <ClientGateEmptyState
-        moduleTitle="Form 3CD Tax Audit Workpapers & Reporting"
-        description="Select a client entity above to prepare or inspect their ICDS, Clause 21 disallowances, Sec 43B, Clause 31 cash loans, and Clause 40 ratios." />
+        moduleTitle="Form 3CD Tax Audit (Sec 44AB)"
+        description="Select a client entity above to prepare, edit, and export their Form 3CD workpapers."
+      />
     );
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Header with Enterprise Simplicity */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-mono font-bold uppercase tracking-wider">
-              <Sparkles className="w-3 h-3 text-blue-600" />
-              <span>Tax Audit &bull; Section 44AB</span>
-            </div>
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-              Form 3CD Tax Audit Workpapers &amp; Reporting
-            </h1>
-          </div>
+  const updateClause = (clauseNo: string, patch: Partial<EditableClause>) => {
+    setClauses((prev) =>
+      prev.map((c) => {
+        if (c.clauseNo !== clauseNo) return c;
+        const updated = { ...c, ...patch };
+        if (patch.disallowanceAmount !== undefined && patch.disallowanceAmount !== c.disallowanceAmount) {
+          logTaxAuditOverride(selectedClient.id, selectedAy, selectedClient.name, {
+            userName: DEFAULT_FIRM_BRANDING.managingPartner,
+            role: 'PARTNER',
+            module: 'FORM_3CD',
+            field: `Clause ${clauseNo} Disallowance`,
+            oldValue: String(c.disallowanceAmount),
+            newValue: String(patch.disallowanceAmount),
+            reason: updated.notes || 'Form 3CD workpaper edit',
+          });
+        }
+        return updated;
+      })
+    );
+  };
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <UniversalClientSelector variant="compact" />
-            <button
-              onClick={handleExportForm3CdJson}
-              className="px-3.5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold shadow-xs flex items-center space-x-1.5 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export Form 3CD JSON</span>
-            </button>
-          </div>
+  const handleSave3Cd = () => {
+    writeClientTaxBridge(selectedClient.id, selectedAy, {
+      form3cdSyncedAt: new Date().toISOString(),
+      form3cdTotalDisallowances: totalDisallowances,
+      form3cdStatus: 'IN_PROGRESS',
+      form3cdClauses: clauses,
+      gstRegisteredExpense44: regExp44,
+      gstUnregisteredExpense44: unregExp44,
+    });
+    toast.success('Form 3CD Saved & Synced', `Disallowances (${formatCurrencyINR(totalDisallowances)}) synced to ITR Engine.`);
+  };
+
+  const handleExportForm3CdJson = () => {
+    const pan = selectedClient.pan || 'PENDING_PAN';
+    const payload = {
+      form: '3CD',
+      assessmentYear: selectedAy,
+      financialYear: selectedFy,
+      pan,
+      assesseeName: selectedClient.tradeName || selectedClient.name,
+      section44AB: true,
+      totalDisallowances,
+      clauses,
+      clause44: {
+        registeredGstExpenditure: regExp44,
+        unregisteredExpenditure: unregExp44,
+        totalExpenditure: regExp44 + unregExp44,
+      },
+      auditCertification: {
+        auditorName: DEFAULT_FIRM_BRANDING.managingPartner,
+        frn: DEFAULT_FIRM_BRANDING.frn,
+        timestamp: new Date().toISOString(),
+      },
+    };
+    const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(payload, null, 2))}`;
+    const a = document.createElement('a');
+    a.setAttribute('href', jsonString);
+    a.setAttribute('download', `Form3CD_${pan}_AY_${selectedAy}.json`);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast.success('Form 3CD JSON Exported', `Downloaded Form3CD_${pan}_AY_${selectedAy}.json`);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Header */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          <ClipboardCheck className="w-4 h-4 text-purple-700 shrink-0" />
+          <span className="text-sm font-bold text-slate-900">Form 3CD Tax Audit (Sec 44AB)</span>
+          <span className="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+            FY {selectedFy} &bull; AY {selectedAy}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <UniversalClientSelector variant="compact" />
+          <button
+            onClick={handleSave3Cd}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Save &amp; Sync to ITR</span>
+          </button>
+          <button
+            onClick={handleExportForm3CdJson}
+            className="px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>3CD JSON</span>
+          </button>
         </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2 overflow-x-auto">
-        <button
-          onClick={() => setActiveTab('ICDS_CLAUSE13')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 shrink-0 ${
-            activeTab === 'ICDS_CLAUSE13'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>Clause 13(d) ICDS Adjustments</span>
-        </button>
+      {/* 3-Way Pre-Audit Radar & Version Lock */}
+      <PreAuditRadarBar
+        graph={bridge?.graphOutput}
+        versionState={bridge?.versionState || 'DRAFT'}
+        onChangeVersion={(next) => {
+          writeClientTaxBridge(selectedClient.id, selectedAy, { versionState: next });
+          toast.info('Stage Updated', `Form 3CD moved to ${next.replace(/_/g, ' ')}`);
+        }}
+      />
 
-        <button
-          onClick={() => setActiveTab('DISALLOWANCES_CLAUSE21')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 shrink-0 ${
-            activeTab === 'DISALLOWANCES_CLAUSE21'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
-          <span>Clause 21 Disallowances (40(a)(ia)/40A(3))</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('STATUTORY_DUES_SEC43B')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 shrink-0 ${
-            activeTab === 'STATUTORY_DUES_SEC43B'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Calendar className="w-3.5 h-3.5" />
-          <span>Clause 26 Sec 43B Dues (EPF/GST/Bonus)</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('CASH_LOANS_CLAUSE31')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 shrink-0 ${
-            activeTab === 'CASH_LOANS_CLAUSE31'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
-          <span>Clause 31 (269SS/T Cash Loans)</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('LOSS_MATRIX_RATIOS')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 shrink-0 ${
-            activeTab === 'LOSS_MATRIX_RATIOS'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <TrendingUp className="w-3.5 h-3.5" />
-          <span>Clause 32 Losses &amp; Clause 40 Ratios</span>
-        </button>
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="bg-white border border-slate-200 rounded-xl p-3">
+          <span className="text-[10px] font-mono text-slate-500 uppercase block">Total 3CD Disallowances</span>
+          <span className="text-lg font-bold text-red-600 font-mono">{formatCurrencyINR(totalDisallowances)}</span>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-3">
+          <span className="text-[10px] font-mono text-slate-500 uppercase block">Revenue (Schedule III)</span>
+          <span className="text-lg font-bold text-slate-900 font-mono">{formatCurrencyINR(bridge?.revenueFromOperations || 0)}</span>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-3">
+          <span className="text-[10px] font-mono text-slate-500 uppercase block">Sec 269SS/T Cash Loans</span>
+          <span className="text-lg font-bold text-slate-900 font-mono">{formatCurrencyINR(bridge?.bankCashLoans269SS_T || 0)}</span>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-3">
+          <span className="text-[10px] font-mono text-slate-500 uppercase block">Qualified Clauses</span>
+          <span className="text-lg font-bold text-purple-700 font-mono">
+            {clauses.filter((c) => c.status === 'QUALIFIED').length} / {clauses.length}
+          </span>
+        </div>
       </div>
 
-      {/* TAB 1: Clause 13(d) ICDS Adjustments */}
-      {activeTab === 'ICDS_CLAUSE13' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
-              <span className="text-[11px] text-slate-500 block font-mono">Gross Increase in Profit</span>
-              <span className="text-2xl font-black text-red-600 font-mono">
-                +₹{(icdsReport.totalIncreaseInProfit / 100000).toFixed(2)}L
-              </span>
-              <p className="text-[11px] text-slate-500 mt-1">Taxable additions to PGBP</p>
+      {/* Tabs */}
+      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto">
+        {[
+          { id: 'CLAUSES', label: 'Clauses 13, 21, 22, 26, 34', icon: Layers },
+          { id: 'CLAUSE_31', label: 'Clause 31 (269SS/T)', icon: ShieldAlert },
+          { id: 'CLAUSE_44', label: 'Clause 44 (GST Breakup)', icon: CheckCircle2 },
+          { id: 'RATIOS', label: 'Clause 40 Ratios', icon: TrendingUp },
+          { id: 'AUDIT_TRAIL', label: `SQC-1 Trail (${bridge?.auditOverrides?.length || 0})`, icon: ClipboardCheck },
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id as any)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shrink-0 ${
+                activeTab === t.id ? 'bg-red-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: Editable Clauses */}
+      {activeTab === 'CLAUSES' && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] border-b border-slate-200">
+              <tr>
+                <th className="px-3 py-2.5">Clause</th>
+                <th className="px-3 py-2.5">Particulars</th>
+                <th className="px-3 py-2.5">Status</th>
+                <th className="px-3 py-2.5 text-right">Disallowance (₹)</th>
+                <th className="px-3 py-2.5">Audit Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {clauses.map((c) => (
+                <tr key={c.clauseNo} className="hover:bg-slate-50/70">
+                  <td className="px-3 py-2.5 font-mono font-bold text-slate-900">{c.clauseNo}</td>
+                  <td className="px-3 py-2.5">
+                    <div className="font-semibold text-slate-900">{c.title}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">{c.section}</div>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <select
+                      value={c.status}
+                      onChange={(e) => updateClause(c.clauseNo, { status: e.target.value as any })}
+                      className="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold"
+                    >
+                      <option value="COMPLIANT">Compliant</option>
+                      <option value="QUALIFIED">Qualified</option>
+                      <option value="NOT_APPLICABLE">N/A</option>
+                    </select>
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <input
+                      type="number"
+                      value={c.disallowanceAmount}
+                      onChange={(e) => updateClause(c.clauseNo, { disallowanceAmount: Number(e.target.value) || 0 })}
+                      className="w-28 text-right bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs font-mono font-bold"
+                    />
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <input
+                      type="text"
+                      placeholder="Working paper remark..."
+                      value={c.notes}
+                      onChange={(e) => updateClause(c.clauseNo, { notes: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* TAB 2: Clause 31 */}
+      {activeTab === 'CLAUSE_31' && <Form3cdClause31Workbench />}
+
+      {/* TAB 3: Clause 44 */}
+      {activeTab === 'CLAUSE_44' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+              <span className="text-[10px] font-bold text-slate-500 uppercase block">GST Registered Entities Exp (₹)</span>
+              <input
+                type="number"
+                value={regExp44}
+                onChange={(e) => setRegExp44(Number(e.target.value) || 0)}
+                className="w-full bg-white border border-slate-300 rounded px-2 py-1.5 font-mono font-bold"
+              />
             </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
-              <span className="text-[11px] text-slate-500 block font-mono">Gross Decrease in Profit</span>
-              <span className="text-2xl font-black text-emerald-700 font-mono">
-                -₹{(icdsReport.totalDecreaseInProfit / 100000).toFixed(2)}L
-              </span>
-              <p className="text-[11px] text-slate-500 mt-1">Deductions under ICDS</p>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+              <span className="text-[10px] font-bold text-slate-500 uppercase block">Unregistered Entities Exp (₹)</span>
+              <input
+                type="number"
+                value={unregExp44}
+                onChange={(e) => setUnregExp44(Number(e.target.value) || 0)}
+                className="w-full bg-white border border-slate-300 rounded px-2 py-1.5 font-mono font-bold"
+              />
             </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
-              <span className="text-[11px] text-slate-500 block font-mono">Net PGBP Adjustment</span>
-              <span className="text-2xl font-black text-slate-900 font-mono">
-                +₹{(icdsReport.netAdjustmentToTaxableProfit / 100000).toFixed(2)}L
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+              <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Expenditure (Clause 44)</span>
+              <span className="text-base font-bold font-mono text-slate-900 block pt-1">
+                {formatCurrencyINR(regExp44 + unregExp44)}
               </span>
-              <p className="text-[11px] text-slate-500 mt-1">Flows to ITR-6 Schedule BP</p>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-mono">
-              ICAI &amp; CBDT Standards (ICDS I through X) Audit Table
-            </h3>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden font-mono">
-                <thead className="bg-slate-100 text-slate-700 text-[10px]">
-                  <tr>
-                    <th className="p-3">Standard Code &amp; Name</th>
-                    <th className="p-3">Accounting Standard</th>
-                    <th className="p-3 text-right">Increase in Profit (₹)</th>
-                    <th className="p-3 text-right">Decrease in Profit (₹)</th>
-                    <th className="p-3">Statutory Justification</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {icdsReport.standards.map(s => (
-                    <tr key={s.icdsNumber} className="hover:bg-slate-50">
-                      <td className="p-3 font-sans font-semibold text-slate-900">
-                        {s.icdsNumber.replace('_', ' ')}: {s.standardName}
-                      </td>
-                      <td className="p-3 text-slate-500">{s.accountingStandardEquivalent}</td>
-                      <td className="p-3 text-right font-bold text-red-600">
-                        {s.increaseInProfitInr > 0 ? `+₹${s.increaseInProfitInr.toLocaleString('en-IN')}` : '-'}
-                      </td>
-                      <td className="p-3 text-right font-bold text-emerald-700">
-                        {s.decreaseInProfitInr > 0 ? `-₹${s.decreaseInProfitInr.toLocaleString('en-IN')}` : '-'}
-                      </td>
-                      <td className="p-3 font-sans text-slate-600 text-[11px] leading-relaxed">
-                        {s.statutoryReason}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: Clause 21 Disallowances */}
-      {activeTab === 'DISALLOWANCES_CLAUSE21' && (
-        <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-mono">
-                  Clause 21(a): Section 40(a)(ia) TDS &amp; Section 40A(3) Cash Disallowances
-                </h3>
-                <p className="text-xs text-slate-500">Auto-identifies expenditure requiring add-back to Net Profit before Tax</p>
-              </div>
-              <span className="text-xs font-mono font-bold text-red-600">
-                Total Additions to P&amp;L: ₹{(clause21Report.grandTotalDisallowances / 100000).toFixed(2)}L
-              </span>
-            </div>
+      {/* TAB 4: Clause 40 Ratios */}
+      {activeTab === 'RATIOS' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs font-mono space-y-2">
+          <div className="flex justify-between py-1.5 border-b border-slate-100">
+            <span className="text-slate-600">Total Turnover (Schedule III)</span>
+            <span className="font-bold text-slate-900">{formatCurrencyINR(bridge?.revenueFromOperations || 0)}</span>
+          </div>
+          <div className="flex justify-between py-1.5 border-b border-slate-100">
+            <span className="text-slate-600">Net Profit Before Tax</span>
+            <span className="font-bold text-slate-900">{formatCurrencyINR(bridge?.netProfitPerBooks || 0)}</span>
+          </div>
+          <div className="flex justify-between py-1.5">
+            <span className="text-slate-600">Net Profit Ratio (%)</span>
+            <span className="font-bold text-emerald-700">
+              {bridge?.revenueFromOperations
+                ? `${(((bridge.netProfitPerBooks || 0) / bridge.revenueFromOperations) * 100).toFixed(2)}%`
+                : '0.00%'}
+            </span>
+          </div>
+        </div>
+      )}
 
-            <div className="space-y-3">
-              {clause21Report.items.map(it => (
-                <div key={it.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs font-mono">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-bold font-sans text-slate-900 text-sm block">{it.partyName}</span>
-                      <span className="text-[11px] text-slate-500">{it.ledgerHead} • Voucher: {it.voucherNumber} ({it.paymentDate})</span>
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 text-[10px] font-bold">
-                      {it.disallowancePercentage}% Disallowance
-                    </span>
+      {/* TAB 5: SQC-1 Override Audit Trail */}
+      {activeTab === 'AUDIT_TRAIL' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
+          {(!bridge?.auditOverrides || bridge.auditOverrides.length === 0) ? (
+            <p className="text-slate-500">No manual overrides logged yet for AY {selectedAy}.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {bridge.auditOverrides.map((log) => (
+                <div key={log.id} className="py-2 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-slate-900">{log.field}</span>
+                    <span className="ml-2 font-mono text-slate-600">{log.oldValue} → {log.newValue}</span>
+                    <span className="block text-[10px] text-slate-400">{log.userName} ({log.role}) &bull; {log.reason}</span>
                   </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200">
-                    <span className="text-slate-500">Gross Expenditure: ₹{it.totalGrossAmountInr.toLocaleString('en-IN')}</span>
-                    <span className="font-bold text-red-600 text-sm">
-                      Disallowed u/s: ₹{it.disallowanceAmountInr.toLocaleString('en-IN')}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] font-sans text-slate-600 mt-1">{it.statutoryReason}</p>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">{log.timestamp.slice(0, 16).replace('T', ' ')}</span>
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: Clause 26 Section 43B Dues */}
-      {activeTab === 'STATUTORY_DUES_SEC43B' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-mono">
-                Clause 26: Section 43B Statutory Liabilities Audit
-              </h3>
-              <p className="text-xs text-slate-500">Verifies taxes, duties, and employee dues paid on or before ITR due date (31-Oct-2026)</p>
-            </div>
-            <span className="text-xs font-mono font-bold text-amber-800">
-              Disallowance u/s 43B: ₹{clause26Report.totalDisallowedUnderSec43B.toLocaleString('en-IN')}
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden font-mono">
-              <thead className="bg-slate-100 text-slate-700 text-[10px]">
-                <tr>
-                  <th className="p-3">Statutory Liability Head</th>
-                  <th className="p-3 text-right">Balance as on 31-Mar</th>
-                  <th className="p-3">Payment Date</th>
-                  <th className="p-3 text-center">Paid on or Before 139(1)?</th>
-                  <th className="p-3 text-right">Disallowance u/s 43B</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {clause26Report.dues.map(d => (
-                  <tr key={d.id} className="hover:bg-slate-50">
-                    <td className="p-3 font-sans font-semibold text-slate-900">
-                      {d.liabilityDescription}
-                    </td>
-                    <td className="p-3 text-right text-slate-800">
-                      ₹{d.balanceAsOf31stMarchInr.toLocaleString('en-IN')}
-                    </td>
-                    <td className="p-3 text-slate-600">
-                      {d.actualDateOfPayment || 'Unpaid'}
-                    </td>
-                    <td className="p-3 text-center">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        d.paidOnOrBeforeDueDate
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-red-50 text-red-700 border border-red-200'
-                      }`}>
-                        {d.paidOnOrBeforeDueDate ? 'YES (Allowed)' : 'NO (Disallowed)'}
-                      </span>
-                    </td>
-                    <td className="p-3 text-right font-bold text-red-600">
-                      {d.disallowanceAmountInr > 0 ? `₹${d.disallowanceAmountInr.toLocaleString('en-IN')}` : '₹0'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: Clause 31 (269SS/T Cash Loans) */}
-      {activeTab === 'CASH_LOANS_CLAUSE31' && (
-        <Form3cdClause31Workbench />
-      )}
-
-      {/* TAB 5: Clause 32 Losses & Clause 40 Ratios */}
-      {activeTab === 'LOSS_MATRIX_RATIOS' && (
-        <div className="space-y-6">
-          {/* Clause 32 Loss Carry Forward */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-mono">
-              Clause 32: Brought Forward Loss &amp; Unabsorbed Depreciation Expiry Tracker
-            </h3>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden font-mono">
-                <thead className="bg-slate-100 text-slate-700 text-[10px]">
-                  <tr>
-                    <th className="p-3">Assessment Year</th>
-                    <th className="p-3">Loss Nature</th>
-                    <th className="p-3 text-right">Original Loss</th>
-                    <th className="p-3 text-center">Years Elapsed</th>
-                    <th className="p-3 text-center">Statutory Expiry</th>
-                    <th className="p-3 text-right">Set-off This Year</th>
-                    <th className="p-3 text-right">Balance Carried Forward</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {clause32Report.records.map((r, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="p-3 font-semibold text-slate-900">{r.assessmentYear}</td>
-                      <td className="p-3 text-slate-600 font-sans">{r.lossCategory}</td>
-                      <td className="p-3 text-right text-slate-800">₹{r.originalLossAmountInr.toLocaleString('en-IN')}</td>
-                      <td className="p-3 text-center text-slate-500">{r.yearsCarriedForward}</td>
-                      <td className="p-3 text-center">
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {r.maxStatutoryCarryYears > 100 ? 'Indefinite u/s 32(2)' : `${r.maxStatutoryCarryYears} Years Limit`}
-                        </span>
-                      </td>
-                      <td className="p-3 text-right text-emerald-700 font-bold">₹{r.lossSetOffCurrentYear.toLocaleString('en-IN')}</td>
-                      <td className="p-3 text-right font-black text-slate-900">₹{r.balanceLossCarriedForward.toLocaleString('en-IN')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Clause 40 Accounting Ratios */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-mono">
-              Clause 40: Mandatory Accounting &amp; Quantitative Ratios
-            </h3>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden font-mono">
-                <thead className="bg-slate-100 text-slate-700 text-[10px]">
-                  <tr>
-                    <th className="p-3">Ratio Name &amp; Formula</th>
-                    <th className="p-3 text-right">{clause40Report.currentFinancialYear}</th>
-                    <th className="p-3 text-right">{clause40Report.precedingFinancialYear}</th>
-                    <th className="p-3 text-center">Variance (pp)</th>
-                    <th className="p-3">Auditor Observation</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {clause40Report.ratios.map(r => (
-                    <tr key={r.ratioName} className="hover:bg-slate-50">
-                      <td className="p-3">
-                        <span className="font-sans font-semibold text-slate-900 block">{r.ratioName}</span>
-                        <span className="text-[10px] text-slate-500">{r.formulaDescription}</span>
-                      </td>
-                      <td className="p-3 text-right font-bold text-slate-900 text-sm">{r.currentYearRatioPercent}%</td>
-                      <td className="p-3 text-right text-slate-500">{r.precedingYearRatioPercent}%</td>
-                      <td className="p-3 text-center font-bold text-red-600">
-                        {r.variationPercentagePoints > 0 ? `+${r.variationPercentagePoints}` : r.variationPercentagePoints}%
-                      </td>
-                      <td className="p-3 font-sans text-slate-600 text-[11px] leading-relaxed">
-                        {r.auditorExplanation}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          )}
         </div>
       )}
     </div>

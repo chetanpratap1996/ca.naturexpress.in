@@ -35,42 +35,61 @@ export async function GET(request: NextRequest) {
       (requestedEntityId && clients.find((c: any) => c.id === requestedEntityId)) || clients[0] || null;
     const entityId = client?.id || requestedEntityId || "";
 
-    const [msmeRecs, taskRows] = await Promise.all([
+    const [msmeRecs, section40aRecs, approvalRecs, udinRecs, engagementRecs, taskRows] = await Promise.all([
       listWorkspaceRecords<Msme43BhClauseItem>(firmId, "MSME_43BH_RECORD", entityId || null),
+      listWorkspaceRecords<any>(firmId, "SECTION_40A2B_RECORD", entityId || null),
+      listWorkspaceRecords<any>(firmId, "ASSESSEE_APPROVAL", entityId || null),
+      listWorkspaceRecords<any>(firmId, "UDIN_ENTRY", entityId || null),
+      listWorkspaceRecords<any>(firmId, "ENGAGEMENT_LETTER", entityId || null),
       entityId && UUID_REGEX.test(entityId)
         ? pool.query("SELECT official_udin FROM public.compliance_tasks WHERE firm_id = $1 AND entity_id = $2 AND official_udin IS NOT NULL LIMIT 1", [firmId, entityId])
         : Promise.resolve({ rows: [] }),
     ]);
 
-    const realUdin = taskRows.rows[0]?.official_udin || "";
+    const validUdinRec = udinRecs.find((r) => r.payload?.status === "GENERATED_VALID");
+    const realUdin = validUdinRec?.payload?.udin || taskRows.rows[0]?.official_udin || "";
+    const hasSa580 = approvalRecs.some((r) => r.payload?.status === "APPROVED_AND_LOCKED");
+    const hasEngagement = engagementRecs.length > 0;
+    const hasMsmeWorkpaper = msmeRecs.length > 0;
     const partnerName = auth.userName || DEFAULT_FIRM_BRANDING.managingPartner;
+
+    // Real SQC-1 readiness score: 4 equal 25-point pillars
+    const scorePillars = [hasEngagement, hasSa580, Boolean(realUdin), hasMsmeWorkpaper];
+    const sqc1Score = scorePillars.filter(Boolean).length * 25;
 
     const dossier: PeerReviewDossier = {
       id: `PR-${entityId || "FIRM"}`,
       entityId,
       financialYear: "FY 2025-26",
-      sqc1ComplianceScore: realUdin ? 98.4 : 85.0,
-      permanentAuditFileStatus: client ? "COMPLETE" : "DEFICIENT",
-      currentAuditFileStatus: realUdin ? "COMPLETE" : "DEFICIENT",
+      sqc1ComplianceScore: sqc1Score,
+      permanentAuditFileStatus: hasEngagement ? "COMPLETE" : "DEFICIENT",
+      currentAuditFileStatus: realUdin && hasSa580 ? "COMPLETE" : "DEFICIENT",
       udinVerified: Boolean(realUdin),
       udinNumber: realUdin || "PENDING_ISSUANCE",
       keyWorkpapers: [
         {
-          title: "Materiality Assessment & Engagement Letter (SA 210 & SA 320)",
+          title: "Engagement Letter (SA 210)",
           standard: "SA_315",
-          status: client ? "ATTACHED_AND_SIGNED" : "PENDING_REVIEW",
-          verifiedBy: partnerName,
-          signedDate: new Date().toISOString().split("T")[0],
+          status: hasEngagement ? "ATTACHED_AND_SIGNED" : "PENDING_REVIEW",
+          verifiedBy: hasEngagement ? partnerName : "Pending",
+          signedDate: hasEngagement ? new Date(engagementRecs[0].updated_at).toISOString().split("T")[0] : "-",
         },
         {
-          title: "Section 43B(h) MSME 45-Day Payment Disallowance Working Paper",
+          title: "Assessee Representation Letter (SA 580)",
+          standard: "SA_230",
+          status: hasSa580 ? "ATTACHED_AND_SIGNED" : "PENDING_REVIEW",
+          verifiedBy: hasSa580 ? partnerName : "Pending",
+          signedDate: hasSa580 ? new Date().toISOString().split("T")[0] : "-",
+        },
+        {
+          title: "Section 43B(h) MSME Working Paper",
           standard: "SA_500",
-          status: msmeRecs.length > 0 ? "ATTACHED_AND_SIGNED" : "PENDING_REVIEW",
-          verifiedBy: partnerName,
-          signedDate: new Date().toISOString().split("T")[0],
+          status: hasMsmeWorkpaper ? "ATTACHED_AND_SIGNED" : "PENDING_REVIEW",
+          verifiedBy: hasMsmeWorkpaper ? partnerName : "Pending",
+          signedDate: hasMsmeWorkpaper ? new Date(msmeRecs[0].updated_at).toISOString().split("T")[0] : "-",
         },
       ],
-      mrlAttached: Boolean(client),
+      mrlAttached: hasSa580,
       samplingReportUrl: `/api/audit/peer-review?entityId=${encodeURIComponent(entityId)}`,
     };
 
@@ -78,7 +97,7 @@ export async function GET(request: NextRequest) {
       success: true,
       dossier,
       msmeRecords: msmeRecs.map((r) => r.payload),
-      section40a2bSamples: [],
+      section40a2bSamples: section40aRecs.map((r) => r.payload),
       client: client
         ? {
             id: client.id,

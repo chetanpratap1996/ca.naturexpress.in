@@ -58,7 +58,7 @@ export const DOMAIN_SUBTABS: Record<DomainId, SubTabItem[]> = {
     { id: "pillar-five-tds", label: "TDS & TRACES", shortLabel: "TDS", icon: FileSpreadsheet },
     { id: "pillar-three-audit", label: "Form 3CD Audit", shortLabel: "3CD", icon: ClipboardCheck },
     { id: "schedule3-audit", label: "Schedule III", shortLabel: "Sched III", icon: Layers },
-    { id: "pillar-two-tax", label: "Capital Gains & Schedules", shortLabel: "Schedules", icon: Calculator },
+    { id: "pillar-two-tax", label: "ITR & Schedules", shortLabel: "ITR Engine", icon: Calculator },
     { id: "engagement-letter", label: "Engagement Letters", shortLabel: "Letters", icon: FileCheck }
   ],
   "notices-udin": [
@@ -83,8 +83,7 @@ export const DOMAIN_SUBTABS: Record<DomainId, SubTabItem[]> = {
     { id: "whatsapp-ai", label: "WhatsApp Desk", shortLabel: "WhatsApp", icon: MessageSquare },
     { id: "vcfo", label: "vCFO Advisory", shortLabel: "vCFO", icon: TrendingUp },
     { id: "pillar-seven-governance", label: "SQC-1 Governance", shortLabel: "SQC-1", icon: Award },
-    { id: "growth-engine", label: "Growth Engine", shortLabel: "Growth", icon: TrendingUp },
-    { id: "content-studio", label: "Content Studio", shortLabel: "Studio", icon: Video }
+    { id: "growth-engine", label: "Growth Engine", shortLabel: "Growth", icon: TrendingUp }
   ]
 };
 
@@ -146,7 +145,7 @@ export const DomainSubTabHeader: React.FC<DomainSubTabHeaderProps> = ({
 
       {/* Sub-Tabs Navigation Strip */}
       <div className="bg-white rounded-2xl border border-slate-200 p-1.5 sm:p-2 shadow-xs flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none touch-pan-x flex-1">
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto lg:overflow-visible lg:flex-wrap scrollbar-none touch-pan-x flex-1">
           {subTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeSubTab === tab.id;

@@ -47,7 +47,11 @@ import { ClientEntity } from "@/lib/types";
 import { useClientContext } from "@/lib/context/ClientContext";
 import { UniversalClientSelector } from "@/components/shared/UniversalClientSelector";
 import { ClientGateEmptyState } from "@/components/shared/ClientGateEmptyState";
-import { writeClientTaxBridge } from "@/lib/taxAudit/clientTaxBridge";
+import {
+  readClientTaxBridge,
+  syncClientTaxBridgeFromServer,
+  writeClientTaxBridge,
+} from "@/lib/taxAudit/clientTaxBridge";
 import { FinancialStatementView } from "./schedule3/FinancialStatementView";
 import { McaRatioDisclosures } from "./schedule3/McaRatioDisclosures";
 import { AuditLeadSchedules } from "./schedule3/AuditLeadSchedules";
@@ -75,6 +79,24 @@ export const Schedule3AuditEngine: React.FC<Schedule3AuditEngineProps> = ({
   // TB Data State - starts clean empty until client Trial Balance is uploaded
   const [tbResult, setTbResult] = useState<TbParseResult | null>(null);
   const [ledgers, setLedgers] = useState<MappedTbLedger[]>([]);
+
+  React.useEffect(() => {
+    if (!selectedClient || isFirmWideView) {
+      setLedgers([]);
+      return;
+    }
+    const local = readClientTaxBridge(selectedClient.id, selectedAy);
+    if (Array.isArray(local.schedule3Ledgers) && local.schedule3Ledgers.length > 0) {
+      setLedgers(local.schedule3Ledgers);
+    } else {
+      setLedgers([]);
+    }
+    syncClientTaxBridgeFromServer(selectedClient.id, selectedAy).then((b) => {
+      if (Array.isArray(b.schedule3Ledgers) && b.schedule3Ledgers.length > 0) {
+        setLedgers(b.schedule3Ledgers);
+      }
+    });
+  }, [selectedClient, isFirmWideView, selectedAy]);
   
   // UI Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -124,13 +146,13 @@ export const Schedule3AuditEngine: React.FC<Schedule3AuditEngineProps> = ({
     const found = clients.find((c) => c.id === selectedClientId);
     if (found) return found;
     return {
-      id: "ddd33056-b6dc-46ca-b145-cd111045aff7",
-      name: "Pratwi Solutions Private Limited",
+      id: "",
+      name: "",
       type: "PVT_LTD",
-      cin: "U72900UP2026PTC199821",
-      pan: "AANCP9915B",
-      partnerInCharge: "CA Gunjan Jain (FCA)",
-      turnoverCr: 1.2
+      cin: "",
+      pan: "",
+      partnerInCharge: "",
+      turnoverCr: 0
     };
   }, [clients, selectedClientId, customClientMeta, selectedClient, isFirmWideView]);
 
@@ -248,7 +270,15 @@ export const Schedule3AuditEngine: React.FC<Schedule3AuditEngineProps> = ({
         const plInc = res.ledgers.filter(l => l.statement === "PROFIT_AND_LOSS" && l.balanceType === "CR").reduce((s, l) => s + l.closingBalance, 0);
         const plExp = res.ledgers.filter(l => l.statement === "PROFIT_AND_LOSS" && l.balanceType === "DR").reduce((s, l) => s + l.closingBalance, 0);
         const pen37 = res.ledgers.filter(l => l.anomalies.some(a => /penalty|fine|234e|late fee/i.test(a))).reduce((s, l) => s + l.closingBalance, 0);
-        writeClientTaxBridge(activeClient.id, selectedAy, { tbSyncedAt: new Date().toISOString(), tbLedgersCount: res.totalLedgers, revenueFromOperations: revOps, netProfitPerBooks: plInc - plExp, penaltyDisallowance37: pen37, negativeCashCount: res.anomaliesSummary.negativeCash });
+        writeClientTaxBridge(activeClient.id, selectedAy, {
+          tbSyncedAt: new Date().toISOString(),
+          tbLedgersCount: res.totalLedgers,
+          revenueFromOperations: revOps,
+          netProfitPerBooks: plInc - plExp,
+          penaltyDisallowance37: pen37,
+          negativeCashCount: res.anomaliesSummary.negativeCash,
+          schedule3Ledgers: res.ledgers,
+        });
         toast.success(
           "Trial Balance Ingested",
           `Extracted ${res.totalLedgers} ledgers. Status: ${res.isBalanced ? "Mathematical Balanced ✅" : "Unbalanced ⚠️"}`
@@ -277,6 +307,21 @@ export const Schedule3AuditEngine: React.FC<Schedule3AuditEngineProps> = ({
     setTbResult(res);
     setLedgers(res.ledgers);
     persistTrialBalance(res, activeClient.id, activeClient.name);
+    if (activeClient.id) {
+      const revOps = res.ledgers.filter(l => l.mappedHeadId === "revenue_from_operations").reduce((s, l) => s + l.closingBalance, 0);
+      const plInc = res.ledgers.filter(l => l.statement === "PROFIT_AND_LOSS" && l.balanceType === "CR").reduce((s, l) => s + l.closingBalance, 0);
+      const plExp = res.ledgers.filter(l => l.statement === "PROFIT_AND_LOSS" && l.balanceType === "DR").reduce((s, l) => s + l.closingBalance, 0);
+      const pen37 = res.ledgers.filter(l => l.anomalies.some(a => /penalty|fine|234e|late fee/i.test(a))).reduce((s, l) => s + l.closingBalance, 0);
+      writeClientTaxBridge(activeClient.id, selectedAy, {
+        tbSyncedAt: new Date().toISOString(),
+        tbLedgersCount: res.totalLedgers,
+        revenueFromOperations: revOps,
+        netProfitPerBooks: plInc - plExp,
+        penaltyDisallowance37: pen37,
+        negativeCashCount: res.anomaliesSummary.negativeCash,
+        schedule3Ledgers: res.ledgers,
+      });
+    }
     setIsPasteModalOpen(false);
     setPastedContent("");
     toast.success(
@@ -422,6 +467,16 @@ export const Schedule3AuditEngine: React.FC<Schedule3AuditEngineProps> = ({
               <UploadCloud className="w-3.5 h-3.5" />
               <span>Import Tally XML</span>
             </button>
+
+            <a
+              href="/api/tally/connector-bundle"
+              download="NatureXpress-Tally-Connector.zip"
+              className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 shadow-xs transition flex items-center gap-1.5"
+              title="Download Zero-Install Windows Tally Connector"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Tally Connector</span>
+            </a>
 
             <button
               onClick={() => setIsPasteModalOpen(true)}

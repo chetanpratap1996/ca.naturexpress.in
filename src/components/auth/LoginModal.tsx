@@ -296,10 +296,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder={
                     portalMode === "client" 
-                      ? "e.g. 9893723639 or PAN number" 
+                      ? "Registered mobile, PAN, or email" 
                       : activeStaffTab === "partner"
-                      ? "partner@brainsandtaxes.com"
-                      : "staff@brainsandtaxes.com"
+                      ? "partner@yourfirm.com or mobile"
+                      : "staff@yourfirm.com or mobile"
                   }
                   className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 focus:bg-white transition"
                   required
@@ -330,7 +330,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={portalMode === "client" ? "••••" : "•••• or PIN"}
+                  placeholder={portalMode === "client" ? "Enter 4-digit PIN" : "Enter password or PIN"}
                   maxLength={50}
                   className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 focus:bg-white transition tracking-widest"
                   required
@@ -352,7 +352,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   type="text"
                   value={membershipNo}
                   onChange={(e) => setMembershipNo(e.target.value)}
-                  placeholder={activeStaffTab === "partner" ? "022998C" : "CRO022998"}
+                  placeholder={activeStaffTab === "partner" ? "Enter ICAI FRN or M.No." : "Enter ICAI Reg. No."}
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-slate-800 focus:bg-white transition uppercase"
                   required
                 />

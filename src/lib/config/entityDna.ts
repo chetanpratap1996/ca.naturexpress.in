@@ -385,38 +385,194 @@ export const ENTITY_DNA_REGISTRY: Record<EntityType, EntityDnaProfile> = {
   }
 };
 
+export type ThresholdStatus = "APPLICABLE" | "EXEMPT" | "NEEDS_VERIFICATION";
+
+export interface EntityThresholdEvaluation {
+  fyApplied: string;
+  turnoverCr: number;
+  effectiveTurnoverForEInvoiceCr: number;
+  isDigital: boolean | null;
+  auditThresholdCr: number | null;
+  taxAuditApplicable: boolean;
+  taxAuditStatus: ThresholdStatus;
+  taxAuditReason: string;
+  msmeDisallowanceRisk: boolean;
+  msmeStatus: ThresholdStatus;
+  eInvoicingMandatory: boolean;
+  eInvoicingStatus: ThresholdStatus;
+  eInvoicingReason: string;
+  caroApplicable: boolean;
+  caroStatus: ThresholdStatus;
+  caroReason: string;
+}
+
+export interface ThresholdEvalOptions {
+  fy?: string;
+  digitalTxnPct?: number;
+  isProfession?: boolean;
+  paidUpCapitalCr?: number;
+  totalBorrowingsCr?: number;
+  isHoldingOrSubsidiaryOfPublic?: boolean;
+  historicalMaxTurnoverCr?: number;
+  hasMsmeSuppliers?: boolean;
+}
+
 /**
- * Dynamic Statutory Threshold Rules Evaluator
+ * Dynamic Statutory Threshold Rules Evaluator (Zero-Guesswork)
  */
 export function evaluateEntityThresholds(
   turnoverCr: number,
-  cashReceiptsPct: number,
-  hasMsmeSuppliers: boolean,
-  entityType: EntityType
-) {
+  cashReceiptsPct?: number,
+  hasMsmeSuppliers?: boolean,
+  entityType: EntityType = "PVT_LTD",
+  opts: ThresholdEvalOptions = {}
+): EntityThresholdEvaluation {
+  const effectiveMsme = opts.hasMsmeSuppliers ?? hasMsmeSuppliers;
+  const resolvedCashPct =
+    cashReceiptsPct !== undefined && Number.isFinite(cashReceiptsPct)
+      ? cashReceiptsPct
+      : opts.digitalTxnPct !== undefined && Number.isFinite(opts.digitalTxnPct)
+      ? 100 - opts.digitalTxnPct
+      : undefined;
+
   // 1. Tax Audit u/s 44AB
-  // Limit is 10 Cr if cash transactions <= 5%, else 1 Cr
-  const isDigital = cashReceiptsPct <= 5;
-  const auditThresholdCr = isDigital ? 10 : 1;
-  const taxAuditApplicable = turnoverCr > auditThresholdCr;
+  let taxAuditStatus: ThresholdStatus = "NEEDS_VERIFICATION";
+  let taxAuditApplicable = false;
+  let auditThresholdCr: number | null = null;
+  let taxAuditReason = "Verify cash vs digital receipt % to determine ₹1 Cr vs ₹10 Cr limit";
+  const isDigital = resolvedCashPct !== undefined ? resolvedCashPct <= 5 : null;
+
+  if (opts.isProfession) {
+    auditThresholdCr = isDigital === true ? 0.75 : 0.5;
+    if (turnoverCr > 0.75) {
+      taxAuditApplicable = true;
+      taxAuditStatus = "APPLICABLE";
+      taxAuditReason = "Professional receipts > ₹75L (Sec 44AB(b))";
+    } else if (turnoverCr <= 0.5 && turnoverCr > 0) {
+      taxAuditApplicable = false;
+      taxAuditStatus = "EXEMPT";
+      taxAuditReason = "Professional receipts ≤ ₹50L";
+    } else if (resolvedCashPct === undefined) {
+      taxAuditStatus = "NEEDS_VERIFICATION";
+      taxAuditReason = "Verify 95% digital receipts for ₹75L limit";
+    } else {
+      taxAuditApplicable = turnoverCr > auditThresholdCr;
+      taxAuditStatus = taxAuditApplicable ? "APPLICABLE" : "EXEMPT";
+      taxAuditReason = `Limit: ₹${auditThresholdCr} Cr (${isDigital ? "≥95% digital" : ">5% cash"})`;
+    }
+  } else if (turnoverCr > 10) {
+    auditThresholdCr = isDigital === true ? 10 : 1;
+    taxAuditApplicable = true;
+    taxAuditStatus = "APPLICABLE";
+    taxAuditReason = "Turnover > ₹10 Cr (Mandatory u/s 44AB)";
+  } else if (resolvedCashPct !== undefined) {
+    auditThresholdCr = isDigital ? 10 : 1;
+    taxAuditApplicable = turnoverCr > auditThresholdCr;
+    taxAuditStatus = taxAuditApplicable ? "APPLICABLE" : "EXEMPT";
+    taxAuditReason = `Limit: ₹${auditThresholdCr} Cr (${isDigital ? "≥95% digital" : ">5% cash"})`;
+  } else if (turnoverCr > 1) {
+    taxAuditStatus = "NEEDS_VERIFICATION";
+    taxAuditReason = "Turnover ₹1–10 Cr: verify cash receipts ≤ 5% for ₹10 Cr limit";
+  } else if (turnoverCr > 0) {
+    auditThresholdCr = 1;
+    taxAuditApplicable = false;
+    taxAuditStatus = "EXEMPT";
+    taxAuditReason = "Turnover ≤ ₹1 Cr";
+  } else {
+    taxAuditStatus = "NEEDS_VERIFICATION";
+    taxAuditReason = "Enter verified turnover & digital %";
+  }
 
   // 2. Section 43B(h) MSME applicability
-  const msmeDisallowanceRisk = hasMsmeSuppliers;
+  const msmeDisallowanceRisk = effectiveMsme === true;
+  const msmeStatus: ThresholdStatus =
+    effectiveMsme === true ? "APPLICABLE" : effectiveMsme === false ? "EXEMPT" : "NEEDS_VERIFICATION";
 
-  // 3. e-Invoicing threshold (₹5 Cr)
-  const eInvoicingMandatory = turnoverCr >= 5 && (entityType === "PVT_LTD" || entityType === "LLP" || entityType === "PARTNERSHIP" || entityType === "PUBLIC_LTD");
+  // 3. e-Invoicing threshold (Rule 48(4): ₹5 Cr aggregate PAN turnover in any FY from 2017-18)
+  const effectiveTurnoverForEInvoiceCr = Math.max(turnoverCr || 0, opts.historicalMaxTurnoverCr || 0);
+  const isGstBusinessEntity =
+    entityType === "PVT_LTD" ||
+    entityType === "LLP" ||
+    entityType === "PARTNERSHIP" ||
+    entityType === "PUBLIC_LTD" ||
+    entityType === "PROPRIETORSHIP";
+  let eInvoicingMandatory = false;
+  let eInvoicingStatus: ThresholdStatus = "NEEDS_VERIFICATION";
+  let eInvoicingReason = "Enter current & prior FY aggregate turnover";
 
-  // 4. CARO 2020 (Pvt Ltd: turnover > 10 Cr)
-  const caroApplicable = entityType === "PUBLIC_LTD" || (entityType === "PVT_LTD" && turnoverCr > 10);
+  if (!isGstBusinessEntity) {
+    eInvoicingStatus = "EXEMPT";
+    eInvoicingReason = "Non-business entity";
+  } else if (effectiveTurnoverForEInvoiceCr >= 5) {
+    eInvoicingMandatory = true;
+    eInvoicingStatus = "APPLICABLE";
+    eInvoicingReason = `Aggregate turnover ₹${effectiveTurnoverForEInvoiceCr} Cr ≥ ₹5 Cr`;
+  } else if (turnoverCr > 0) {
+    eInvoicingMandatory = false;
+    eInvoicingStatus = opts.historicalMaxTurnoverCr !== undefined ? "EXEMPT" : "NEEDS_VERIFICATION";
+    eInvoicingReason =
+      opts.historicalMaxTurnoverCr !== undefined
+        ? `Max historical turnover ₹${effectiveTurnoverForEInvoiceCr} Cr < ₹5 Cr`
+        : "Confirm prior FYs since 2017-18 never crossed ₹5 Cr";
+  }
+
+  // 4. CARO 2020 (Para 1(2): Companies only; Pvt Ltd exempt only if Cap+Res <= 1Cr, Borrowings <= 1Cr, Rev <= 10Cr, not Hold/Sub of Public)
+  let caroApplicable = false;
+  let caroStatus: ThresholdStatus = "EXEMPT";
+  let caroReason = "Applies to Companies only";
+
+  if (entityType === "PUBLIC_LTD") {
+    caroApplicable = true;
+    caroStatus = "APPLICABLE";
+    caroReason = "Public Limited Company (Mandatory)";
+  } else if (entityType === "PVT_LTD") {
+    const capExceeded = (opts.paidUpCapitalCr || 0) > 1;
+    const borrowExceeded = (opts.totalBorrowingsCr || 0) > 1;
+    const revExceeded = turnoverCr > 10;
+    const holdSubPublic = opts.isHoldingOrSubsidiaryOfPublic === true;
+
+    if (capExceeded || borrowExceeded || revExceeded || holdSubPublic) {
+      caroApplicable = true;
+      caroStatus = "APPLICABLE";
+      caroReason = revExceeded
+        ? "Revenue > ₹10 Cr"
+        : capExceeded
+        ? "Paid-up Capital + Reserves > ₹1 Cr"
+        : borrowExceeded
+        ? "Borrowings > ₹1 Cr"
+        : "Holding/Subsidiary of Public Co.";
+    } else if (
+      opts.paidUpCapitalCr !== undefined &&
+      opts.totalBorrowingsCr !== undefined &&
+      turnoverCr > 0
+    ) {
+      caroApplicable = false;
+      caroStatus = "EXEMPT";
+      caroReason = "Small/Private Co. within 1Cr/1Cr/10Cr limits";
+    } else {
+      caroApplicable = false;
+      caroStatus = "NEEDS_VERIFICATION";
+      caroReason = "Verify Paid-up Capital ≤ ₹1 Cr & Borrowings ≤ ₹1 Cr";
+    }
+  }
 
   return {
+    fyApplied: opts.fy || "2026-27",
     turnoverCr,
+    effectiveTurnoverForEInvoiceCr,
     isDigital,
     auditThresholdCr,
     taxAuditApplicable,
+    taxAuditStatus,
+    taxAuditReason,
     msmeDisallowanceRisk,
+    msmeStatus,
     eInvoicingMandatory,
-    caroApplicable
+    eInvoicingStatus,
+    eInvoicingReason,
+    caroApplicable,
+    caroStatus,
+    caroReason,
   };
 }
 
@@ -612,51 +768,82 @@ export function inferConstitutionFromPan(rawPan: string): PanConstitutionInferen
   }
 }
 
+export interface HealthDeductionItem {
+  id: string;
+  label: string;
+  points: number;
+  targetTab: "overview" | "gstins" | "mca" | "banking" | "dsc" | "thresholds";
+}
+
 /**
- * Calculates deterministic client compliance health score (0–100)
+ * Explains every deduction from 100% so CA staff can click and fix the exact gap.
  */
-export function calculateEntityHealthScore(client: any): number {
-  let score = 100;
+export function getHealthScoreBreakdown(client: any): HealthDeductionItem[] {
+  const items: HealthDeductionItem[] = [];
+  const isCorporateOrLlp =
+    client.type === "PVT_LTD" || client.type === "PUBLIC_LTD" || client.type === "LLP";
 
-  // 1. Pending penalty risk exposure
-  if (client.penaltyRiskAccrued > 10000) score -= 20;
-  else if (client.penaltyRiskAccrued > 1000) score -= 10;
-  else if (client.penaltyRiskAccrued > 0) score -= 5;
-
-  // 2. GSTIN Status check
+  if (isCorporateOrLlp && (!Array.isArray(client.directors) || client.directors.length === 0)) {
+    items.push({ id: "missing-directors", label: "No Directors / DINs recorded", points: -15, targetTab: "mca" });
+  }
+  if (isCorporateOrLlp && (!Array.isArray(client.dscVault) || client.dscVault.length === 0)) {
+    items.push({ id: "missing-dsc", label: "No DSC token linked in Vault", points: -15, targetTab: "dsc" });
+  }
+  if (!Array.isArray(client.bankAccounts) || client.bankAccounts.length === 0) {
+    items.push({ id: "missing-bank", label: "No bank account registered", points: -10, targetTab: "banking" });
+  }
+  if (typeof client.portalCredentialsCount === "number" && client.portalCredentialsCount === 0) {
+    items.push({ id: "missing-portals", label: "No portal credentials in Vault", points: -10, targetTab: "banking" });
+  }
+  if (client.digitalTxnPct === undefined || client.digitalTxnPct === null) {
+    items.push({ id: "unverified-digital", label: "Digital vs cash % unverified (44AB)", points: -5, targetTab: "thresholds" });
+  }
+  if (client.penaltyRiskAccrued > 10000) {
+    items.push({ id: "penalty-high", label: "High accrued penalty risk (> ₹10,000)", points: -20, targetTab: "overview" });
+  } else if (client.penaltyRiskAccrued > 1000) {
+    items.push({ id: "penalty-med", label: "Accrued penalty risk (> ₹1,000)", points: -10, targetTab: "overview" });
+  } else if (client.penaltyRiskAccrued > 0) {
+    items.push({ id: "penalty-low", label: "Minor penalty risk accrued", points: -5, targetTab: "overview" });
+  }
   if (Array.isArray(client.gstinRecords)) {
-    const hasCancelled = client.gstinRecords.some((g: any) => g.status === "CANCELLED");
-    const hasSuspended = client.gstinRecords.some((g: any) => g.status === "SUSPENDED");
-    if (hasCancelled) score -= 20;
-    if (hasSuspended) score -= 15;
+    if (client.gstinRecords.some((g: any) => g.status === "CANCELLED")) {
+      items.push({ id: "gstin-cancelled", label: "Cancelled GSTIN present", points: -20, targetTab: "gstins" });
+    }
+    if (client.gstinRecords.some((g: any) => g.status === "SUSPENDED")) {
+      items.push({ id: "gstin-suspended", label: "Suspended GSTIN present", points: -15, targetTab: "gstins" });
+    }
   }
-
-  // 3. Director DIR-3 KYC check
   if (Array.isArray(client.directors)) {
-    const hasDeactivated = client.directors.some((d: any) => d.dir3KycStatus === "DEACTIVATED");
-    const hasOverdue = client.directors.some((d: any) => d.dir3KycStatus === "OVERDUE");
-    if (hasDeactivated) score -= 25;
-    else if (hasOverdue) score -= 15;
+    if (client.directors.some((d: any) => d.dir3KycStatus === "DEACTIVATED")) {
+      items.push({ id: "din-deactivated", label: "Director DIN deactivated (DIR-3 KYC)", points: -25, targetTab: "mca" });
+    } else if (client.directors.some((d: any) => d.dir3KycStatus === "OVERDUE")) {
+      items.push({ id: "din-overdue", label: "Director DIR-3 KYC overdue", points: -15, targetTab: "mca" });
+    }
   }
-
-  // 4. DSC Validity check
   if (Array.isArray(client.dscVault)) {
     const now = new Date();
     const hasExpiredDsc = client.dscVault.some((dsc: any) => {
       try {
-        return new Date(dsc.expiryDate) < now;
+        return dsc.expiryDate && new Date(dsc.expiryDate) < now;
       } catch {
         return false;
       }
     });
-    if (hasExpiredDsc) score -= 15;
+    if (hasExpiredDsc) {
+      items.push({ id: "dsc-expired", label: "Expired DSC token in Vault", points: -15, targetTab: "dsc" });
+    }
   }
-
-  // 5. Bank Account password missing for OCR
-  if (Array.isArray(client.bankAccounts) && client.bankAccounts.length > 0) {
-    const missingPassword = client.bankAccounts.some((b: any) => !b.statementPassword);
-    if (missingPassword) score -= 5;
+  if (Array.isArray(client.bankAccounts) && client.bankAccounts.some((b: any) => !b.statementPassword)) {
+    items.push({ id: "bank-pwd", label: "Bank statement PDF password missing", points: -5, targetTab: "banking" });
   }
+  return items;
+}
 
-  return Math.max(10, Math.min(100, score));
+/**
+ * Calculates deterministic client compliance health score (0–100)
+ * Penalizes missing statutory master data so incomplete records never falsely show 100%.
+ */
+export function calculateEntityHealthScore(client: any): number {
+  const deductions = getHealthScoreBreakdown(client).reduce((sum, item) => sum + item.points, 0);
+  return Math.max(10, Math.min(100, 100 + deductions));
 }

@@ -58,8 +58,28 @@ export function PeerReviewManager({
   const [activeTab, setActiveTab] = useState<"msme" | "section40a" | "workpapers">("msme");
   const [msmeRecords, setMsmeRecords] = useState<Msme43BhClauseItem[]>(initialMsmeRecords);
   const [section40aSamples, setSection40aSamples] = useState<Section40A2bSampleItem[]>(initialSection40a);
+  const [liveDossier, setLiveDossier] = useState<PeerReviewDossier | undefined>(initialDossier);
   const [isSigningOff, setIsSigningOff] = useState(false);
   const [successToast, setSuccessToast] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!currentEntityId || !contextClient || isFirmWideView) return;
+    let active = true;
+    fetch(`/api/audit/peer-review?entityId=${encodeURIComponent(currentEntityId)}`, {
+      credentials: "include",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        if (data.dossier) setLiveDossier(data.dossier);
+        if (Array.isArray(data.msmeRecords)) setMsmeRecords(data.msmeRecords);
+        if (Array.isArray(data.section40a2bSamples)) setSection40aSamples(data.section40a2bSamples);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentEntityId, contextClient, isFirmWideView]);
 
   const selectedClient = activeClient;
 
@@ -138,23 +158,18 @@ export function PeerReviewManager({
   return (
     <div className="space-y-6">
       {/* Enterprise-Grade Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-slate-900 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                ICAI Peer Review Board Ready &bull; FRN: 022998C &bull; Peer Review: ICAI/PRB/022998C
-              </span>
-              {activeClient && (
-                <span className="text-[11px] font-mono text-slate-400">
-                  PAN: {activeClient.pan}
-                </span>
-              )}
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-red-600" />
-              ICAI SQC-1 &amp; SA 230 Peer Review Dossier
+      <div className="bg-white border border-slate-200 rounded-xl p-4 text-slate-900 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <ShieldCheck className="w-5 h-5 text-red-600 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              Peer Review (SQC-1)
             </h1>
+            {liveDossier && (
+              <span className="text-xs font-mono font-semibold bg-slate-100 text-slate-800 px-2 py-0.5 rounded border border-slate-200">
+                Readiness: {liveDossier.sqc1ComplianceScore}%
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -195,8 +210,12 @@ export function PeerReviewManager({
             <span className="text-[10px] sm:text-xs font-semibold text-slate-600 uppercase truncate">SQC-1 Score</span>
             <Award className="w-4 h-4 text-emerald-700 shrink-0" />
           </div>
-          <div className="text-lg sm:text-2xl font-bold text-emerald-700 mt-1.5 sm:mt-2">98.4%</div>
-          <div className="text-[10px] sm:text-xs text-slate-600 mt-0.5 truncate">Zero Deficiencies</div>
+          <div className={`text-lg sm:text-2xl font-bold mt-1.5 sm:mt-2 ${(liveDossier?.sqc1ComplianceScore ?? 0) >= 75 ? "text-emerald-700" : "text-amber-700"}`}>
+            {liveDossier ? `${liveDossier.sqc1ComplianceScore}%` : "0%"}
+          </div>
+          <div className="text-[10px] sm:text-xs text-slate-600 mt-0.5 truncate">
+            {liveDossier?.currentAuditFileStatus === "COMPLETE" ? "Audit File Complete" : "Action Required"}
+          </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-sm text-slate-900">
@@ -222,8 +241,12 @@ export function PeerReviewManager({
             <span className="text-[10px] sm:text-xs font-semibold text-slate-600 uppercase truncate">ICAI UDIN</span>
             <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
           </div>
-          <div className="text-[11px] sm:text-xs font-mono font-bold text-teal-800 mt-1.5 sm:mt-2 truncate">26518492AAAAAA8912</div>
-          <div className="text-[10px] sm:text-xs text-slate-600 mt-0.5 truncate">Matched with 3CD</div>
+          <div className="text-[11px] sm:text-xs font-mono font-bold text-teal-800 mt-1.5 sm:mt-2 truncate">
+            {liveDossier?.udinNumber || "PENDING_ISSUANCE"}
+          </div>
+          <div className="text-[10px] sm:text-xs text-slate-600 mt-0.5 truncate">
+            {liveDossier?.udinVerified ? "Verified in UDIN Vault" : "Awaiting UDIN"}
+          </div>
         </div>
       </div>
 
@@ -276,7 +299,7 @@ export function PeerReviewManager({
             </span>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-semibold text-slate-700 font-bold">
@@ -348,7 +371,7 @@ export function PeerReviewManager({
             </span>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-semibold text-slate-700 font-bold">
@@ -407,59 +430,38 @@ export function PeerReviewManager({
           </div>
 
           <div className="space-y-2.5">
-            {[
-              {
-                title: "SA 210: Agreeing the Terms of Audit Engagements & Independence Confirmation",
-                ref: "WP-01-ENGAGEMENT",
-                standard: "SA 210",
-                sign: "CA Gunjan Jain (Managing Partner)",
-                date: "12-Sep-2026"
-              },
-              {
-                title: "SA 315 & 320: Identifying and Assessing Risk of Material Misstatement & Performance Materiality",
-                ref: "WP-02-RISK-MATERIALITY",
-                standard: "SA 315/320",
-                sign: "CA Vikas Chhajed (Partner)",
-                date: "15-Sep-2026"
-              },
-              {
-                title: "SA 505: External Confirmations (Bank Balances, Secured Loans & Top 20 Sundry Debtors)",
-                ref: "WP-03-CONFIRMATIONS",
-                standard: "SA 505",
-                sign: "Sneha Patil (Senior Article)",
-                date: "22-Sep-2026"
-              },
-              {
-                title: "SA 530: Audit Sampling for Section 269SS/269T Cash Loans & Section 40A(2)(b)",
-                ref: "WP-04-SAMPLING",
-                standard: "SA 530",
-                sign: "Kriti Jain (Article Trainee)",
-                date: "24-Sep-2026"
-              },
-              {
-                title: "SA 570 & 580: Going Concern Evaluation & Management Representation Letter (MRL)",
-                ref: "WP-05-MRL-GOING-CONCERN",
-                standard: "SA 570/580",
-                sign: "CA Gunjan Jain (Managing Partner)",
-                date: "28-Sep-2026"
-              }
-            ].map((wp, idx) => (
-              <div key={idx} className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-800">
-                <div className="space-y-1">
-                  <div className="font-semibold text-slate-900 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                    <span>{wp.title}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-600 font-mono">
-                    Ref: {wp.ref} &bull; Standard: <strong className="text-indigo-400">{wp.standard}</strong>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-[11px] font-semibold text-slate-800 block">{wp.sign}</span>
-                  <span className="text-[10px] text-slate-500 font-mono">Signed on {wp.date}</span>
-                </div>
+            {(liveDossier?.keyWorkpapers || []).length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 border border-slate-200 rounded-xl">
+                No SQC-1 workpapers recorded yet for this entity.
               </div>
-            ))}
+            ) : (
+              (liveDossier?.keyWorkpapers || []).map((wp, idx) => {
+                const isDone = wp.status === "ATTACHED_AND_SIGNED";
+                return (
+                  <div key={idx} className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-800">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-slate-900 flex items-center gap-2">
+                        {isDone ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                        ) : (
+                          <Clock className="w-4 h-4 text-amber-600" />
+                        )}
+                        <span>{wp.title}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 font-mono">
+                        Standard: <strong className="text-indigo-700">{wp.standard}</strong> &bull; Status: {wp.status.replace(/_/g, " ")}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[11px] font-semibold text-slate-800 block">{wp.verifiedBy}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">
+                        {isDone ? `Signed ${wp.signedDate}` : "Pending"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       )}

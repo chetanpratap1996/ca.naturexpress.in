@@ -6,6 +6,8 @@ import { formatCurrencyINR, formatDate } from "@/lib/utils";
 import { toast } from "@/components/shared/ToastNotification";
 import { useClientContext } from "@/lib/context/ClientContext";
 import { UniversalClientSelector } from "@/components/shared/UniversalClientSelector";
+import { NoticeUploadModal } from "./litigation/NoticeUploadModal";
+import { validateNoticeDin } from "@/lib/litigation/autonomousNoticeEngine";
 import { 
   AlertCircle, 
   Clock, 
@@ -32,7 +34,9 @@ import {
   KeyRound,
   Copy,
   Eye,
-  EyeOff
+  EyeOff,
+  Upload,
+  Plus
 } from "lucide-react";
 
 interface NoticeCenterProps {
@@ -42,6 +46,7 @@ interface NoticeCenterProps {
   onNoticeUpdated?: () => void;
   onNavigateTab?: (tab: string) => void;
   onNavigateToDrafter?: () => void;
+  onDraftNoticeReply?: (notice: NoticeRecord) => void;
 }
 
 export const NoticeCenter: React.FC<NoticeCenterProps> = ({ 
@@ -50,7 +55,8 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
   clients,
   onNoticeUpdated,
   onNavigateTab,
-  onNavigateToDrafter
+  onNavigateToDrafter,
+  onDraftNoticeReply
 }) => {
   const { selectedClient, isFirmWideView } = useClientContext();
   const [notices, setNotices] = useState<NoticeRecord[]>(initialNotices);
@@ -61,11 +67,19 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
   const [adjournmentReason, setAdjournmentReason] = useState("Collation of detailed branch bank ledgers and third-party vendor confirmations underway.");
   const [adjournmentDays, setAdjournmentDays] = useState<number>(15);
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
-  const [isScanningPortals, setIsScanningPortals] = useState(false);
   const [replySuccessMessage, setReplySuccessMessage] = useState<string | null>(null);
-  const [aiDefenseData, setAiDefenseData] = useState<any | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [manualAuthority, setManualAuthority] = useState<NoticeRecord["authority"]>("INCOME_TAX");
+  const [manualSection, setManualSection] = useState("");
+  const [manualDin, setManualDin] = useState("");
+  const [manualDemand, setManualDemand] = useState("");
+  const [manualDeadline, setManualDeadline] = useState("");
+  const [manualAy, setManualAy] = useState("AY 2026-27");
+  const [manualSummary, setManualSummary] = useState("");
+  const [ackNumberInput, setAckNumberInput] = useState("");
 
   // Search & Filter State
   const [selectedAuthority, setSelectedAuthority] = useState<string>("ALL");
@@ -143,40 +157,51 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
     });
   }, [effectiveNotices, selectedAuthority, selectedStatus, searchQuery]);
 
-  const handleRunPortalScraper = async () => {
-    setIsScanningPortals(true);
+  const handleCreateManualNotice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEntityId =
+      (selectedClient && !isFirmWideView ? selectedClient.id : "") ||
+      clients?.[0]?.id ||
+      "";
+    if (!targetEntityId || !manualSection.trim() || !manualDeadline) {
+      toast.error("Missing Fields", "Select a client, section, and statutory deadline.");
+      return;
+    }
+    setIsSubmittingReply(true);
     try {
-      const res = await fetch("/api/portal-sync", {
+      const res = await fetch("/api/notices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "TRIGGER_PORTAL_SCAN",
-          portal: "INCOME_TAX_2_0",
-          entityId: selectedNotice?.entityId || "CLI-001"
-        })
+          action: "CREATE_NOTICE",
+          entityId: targetEntityId,
+          authority: manualAuthority,
+          section: manualSection.trim(),
+          dinNumber: manualDin.trim() || "NO_DIN_LOGGED",
+          demandAmount: Number(manualDemand) || 0,
+          statutoryDeadline: manualDeadline,
+          assessmentYear: manualAy.trim(),
+          summary: manualSummary.trim() || undefined,
+        }),
       });
       const data = await res.json();
-      if (data.success && data.notice) {
-        setNotices((prev) => [data.notice, ...prev]);
-        setSelectedNotice(data.notice);
-        setReplySuccessMessage(data.message);
-        toast.success(
-          "Government Portals Synced",
-          "Automated audit scraper verified Income Tax, GSTN & MCA portals."
-        );
-        setTimeout(() => setReplySuccessMessage(null), 6000);
-        if (onNoticeUpdated) onNoticeUpdated();
-      } else {
-        toast.info(
-          "Portals Verified",
-          "All statutory portals up to date. Zero outstanding demand notices found."
-        );
+      if (!res.ok || !data.success) {
+        toast.error("Failed to Log Notice", data.error || "Could not save notice.");
+        return;
       }
-    } catch (e) {
-      toast.error("Sync Failed", "Could not complete portal sync.");
-      console.error(e);
+      setNotices((prev) => [data.notice, ...prev]);
+      setSelectedNotice(data.notice);
+      setIsManualModalOpen(false);
+      setManualSection("");
+      setManualDin("");
+      setManualDemand("");
+      setManualSummary("");
+      toast.success("Notice Logged", `${data.notice.section} saved to docket.`);
+      if (onNoticeUpdated) onNoticeUpdated();
+    } catch {
+      toast.error("Error", "Could not save notice.");
     } finally {
-      setIsScanningPortals(false);
+      setIsSubmittingReply(false);
     }
   };
 
@@ -184,7 +209,7 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
     if (!selectedNotice) return;
     setIsSubmittingReply(true);
     try {
-      const res = await fetch("/api/portal-sync", {
+      const res = await fetch("/api/notices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -202,73 +227,49 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
         setSelectedNotice(data.notice);
         setShowAdjournmentModal(false);
         toast.success(
-          `Adjournment Filed (${adjournmentDays} Days Granted)`,
-          `New statutory cutoff updated to ${data.notice.statutoryDeadline} on Faceless ITBA Portal.`
+          `Adjournment Logged (+${adjournmentDays}d)`,
+          `Target deadline updated to ${data.notice.statutoryDeadline}.`
         );
         if (onNoticeUpdated) onNoticeUpdated();
+      } else {
+        toast.error("Update Failed", data.error || "Could not update notice.");
       }
-    } catch (e) {
-      toast.error("Adjournment Request Failed", "Could not file adjournment on portal.");
-      console.error(e);
+    } catch {
+      toast.error("Update Failed", "Could not log adjournment.");
     } finally {
       setIsSubmittingReply(false);
     }
   };
 
-  const handleGenerateAiDefense = async () => {
+  const handleMarkFiled = async () => {
     if (!selectedNotice) return;
     setIsSubmittingReply(true);
     try {
-      const res = await fetch("/api/portal-sync", {
+      const res = await fetch("/api/notices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "GENERATE_AI_LEGAL_DEFENSE",
-          noticeId: selectedNotice.id
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setAiDefenseData(data.legalDefenseDraft);
-        setShowReplyModal(true);
-        toast.success(
-          "Legal Defense Generated",
-          "Jurisprudence-backed legal response draft synthesized with specific judicial citations."
-        );
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setIsSubmittingReply(false);
-    }
-  };
-
-  const handleSignAndSubmitReply = async () => {
-    if (!selectedNotice) return;
-    setIsSubmittingReply(true);
-    try {
-      const res = await fetch("/api/portal-sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "SIGN_AND_SUBMIT_REPLY",
+          action: "MARK_FILED",
           noticeId: selectedNotice.id,
-          partnerReviewNotes: "Partner approved: All factual reconciliations and Supreme Court Ashoka Buildcon citations attached."
+          acknowledgementNo: ackNumberInput.trim() || undefined,
         })
       });
       const data = await res.json();
-      if (data.success) {
+      if (data.success && data.notice) {
         setNotices((prev) =>
-          prev.map((n) => (n.id === selectedNotice.id ? { ...n, status: "SUBMITTED", submittedAt: new Date().toISOString() } : n))
+          prev.map((n) => (n.id === selectedNotice.id ? data.notice : n))
         );
-        setSelectedNotice((prev) => (prev ? { ...prev, status: "SUBMITTED", submittedAt: new Date().toISOString() } : null));
+        setSelectedNotice(data.notice);
         setShowReplyModal(false);
-        setReplySuccessMessage(`Official response digitally signed with Class 3 DSC & filed on portal for DIN ${selectedNotice.dinNumber}!`);
-        setTimeout(() => setReplySuccessMessage(null), 6000);
+        setAckNumberInput("");
+        setReplySuccessMessage(`Marked filed for DIN ${selectedNotice.dinNumber}${data.notice.acknowledgementNo ? ` (Ack: ${data.notice.acknowledgementNo})` : ""}.`);
+        setTimeout(() => setReplySuccessMessage(null), 5000);
         if (onNoticeUpdated) onNoticeUpdated();
+      } else {
+        toast.error("Update Failed", data.error || "Could not mark filed.");
       }
-    } catch (e) {
-      console.error(e);
+    } catch {
+      toast.error("Update Failed", "Could not mark notice as filed.");
     } finally {
       setIsSubmittingReply(false);
     }
@@ -289,80 +290,93 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
         </div>
       )}
 
-      {/* Enterprise-Grade Header with Portal Telemetry & Client Context */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-xs space-y-4 text-slate-900">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                DIN Verified &bull; CBDT &bull; CBIC &bull; Faceless Assessment
-              </span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 text-red-600" />
-              Statutory Notice &amp; Faceless Scrutiny Defense Center
+      {/* Enterprise Header */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3 text-slate-900">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="w-5 h-5 text-red-600 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              Notice Docket
             </h1>
+            <span className="text-xs text-slate-500 font-medium">
+              ({effectiveNotices.length} {effectiveNotices.length === 1 ? "notice" : "notices"})
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <UniversalClientSelector variant="compact" />
             <button
-              onClick={handleRunPortalScraper}
-              disabled={isScanningPortals}
+              type="button"
+              onClick={() => setIsManualModalOpen(true)}
+              className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-xs px-3 py-2 rounded-lg transition flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Log Notice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsUploadModalOpen(true)}
               className="bg-red-600 hover:bg-red-700 text-white font-semibold text-xs px-3 py-2 rounded-lg shadow-xs transition flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isScanningPortals ? "animate-spin" : ""}`} />
-              <span>{isScanningPortals ? "Syncing..." : "Sync Portals"}</span>
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload Notice PDF</span>
             </button>
           </div>
         </div>
 
-        {/* Portal Status Strip & Exposure Metrics */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
-          <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
-            <span className="text-slate-500 font-semibold uppercase text-[10px] flex items-center gap-1.5">
-              <Globe className="w-3.5 h-3.5 text-slate-600" /> Portal Sync:
+        {/* Honest Ingestion & Triage Queue Strip */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-xs">
+          <div className="flex items-center gap-2.5 flex-wrap text-slate-600">
+            <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium text-[11px]">
+              PDF Auto-Decrypt &amp; Manual Docket
             </span>
-            <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> GSTN Portal
+            <span className="text-[11px]">
+              Open: <strong className="text-slate-900">{effectiveNotices.filter(n => n.status !== "SUBMITTED" && n.status !== "CLOSED").length}</strong>
             </span>
-            <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> ITD e-Filing 2.0
+            <span className="text-[11px]">
+              Partner Review: <strong className="text-amber-700">{effectiveNotices.filter(n => n.status === "PARTNER_REVIEW").length}</strong>
             </span>
-            <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> MCA V3
+            <span className="text-[11px]">
+              Missing DIN: <strong className="text-red-600">{effectiveNotices.filter(n => validateNoticeDin(n.dinNumber) === "MISSING_DIN_FATAL").length}</strong>
             </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[10px] uppercase font-semibold text-slate-500">Total Scrutiny Exposure:</span>
-            <span className="text-base font-bold text-red-600 font-mono">
+            <span className="text-[10px] uppercase font-semibold text-slate-500">Exposure:</span>
+            <span className="text-sm font-bold text-red-600 font-mono">
               {formatCurrencyINR(effectiveNotices.reduce((acc, n) => acc + n.demandAmount, 0))}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Grid: Master List + Detailed Docket */}
-      {notices.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center shadow-sm space-y-4">
-          <div className="w-16 h-16 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-3xl mx-auto flex items-center justify-center">
-            <ShieldCheck className="w-8 h-8" />
+      {/* Empty State or Master-Detail Grid */}
+      {effectiveNotices.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-xs space-y-3">
+          <div className="w-12 h-12 bg-slate-50 text-slate-600 border border-slate-200 rounded-xl mx-auto flex items-center justify-center">
+            <ShieldCheck className="w-6 h-6" />
           </div>
-          <div>
-            <h3 className="text-base font-black text-slate-900">Zero Pending Scrutiny Notices or Demands</h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Your practice client records are clean. The engine continuously monitors ITD, GSTN, and MCA portals for statutory notices with verified DIN numbers.
-            </p>
+          <p className="text-sm font-semibold text-slate-800">
+            No notices logged{selectedClient && !isFirmWideView ? ` for ${selectedClient.tradeName || selectedClient.name}` : ""}.
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setIsUploadModalOpen(true)}
+              className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs px-4 py-2 rounded-lg transition"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload Notice PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsManualModalOpen(true)}
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-xs px-4 py-2 rounded-lg transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Log Manually</span>
+            </button>
           </div>
-          <button
-            onClick={handleRunPortalScraper}
-            disabled={isScanningPortals}
-            className="inline-flex items-center gap-1.5 bg-btred-logo hover:bg-red-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition shadow-sm"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isScanningPortals ? "animate-spin" : ""}`} />
-            <span>Poll Department Portals Now</span>
-          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -530,10 +544,17 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
                           PAN: {selectedNotice.pan}
                         </span>
                       )}
-                      <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded text-[10px] font-black flex items-center gap-1">
-                        <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                        DIN: {selectedNotice.dinNumber}
-                      </span>
+                      {validateNoticeDin(selectedNotice.dinNumber) === "MISSING_DIN_FATAL" ? (
+                        <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1" title="CBDT Circular 19/2019 / Brandix Mauritius threshold quashing ground">
+                          <AlertCircle className="w-3 h-3 text-red-600" />
+                          No Valid DIN (Brandix Quash Ground)
+                        </span>
+                      ) : (
+                        <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded text-[10px] font-black flex items-center gap-1">
+                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                          DIN: {selectedNotice.dinNumber}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -614,28 +635,30 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
                       <div className="truncate mr-2">
                         <span className="text-[9px] text-slate-500 uppercase font-bold block">Password</span>
                         <span className="font-mono font-bold text-slate-900 text-xs">
-                          {activeCredential ? (showPassword ? activeCredential.password : "••••••••••••") : "FirmVault@2025"}
+                          {activeCredential ? (showPassword ? activeCredential.password : "••••••••••••") : "Not in Vault"}
                         </span>
                       </div>
                       <div className="flex items-center gap-1">
                         {activeCredential && (
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
-                            title={showPassword ? "Hide password" : "Show password"}
-                          >
-                            {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
+                              title={showPassword ? "Hide password" : "Show password"}
+                            >
+                              {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(activeCredential.password, "Password")}
+                              className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
+                              title="Copy Password"
+                            >
+                              {copiedField === "Password" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(activeCredential?.password || "FirmVault@2025", "Password")}
-                          className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
-                          title="Copy Password"
-                        >
-                          {copiedField === "Password" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -767,27 +790,39 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
                 
                 {selectedNotice.status === "SUBMITTED" ? (
                   <div className="flex items-center gap-2">
-                    <span className="px-4 py-2 bg-emerald-100 text-emerald-800 font-bold text-xs rounded-xl flex items-center gap-1.5 border border-emerald-300">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Response Submitted &amp; Closed
+                    <span className="px-3.5 py-2 bg-emerald-50 text-emerald-800 font-semibold text-xs rounded-lg flex items-center gap-1.5 border border-emerald-200">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      Filed{selectedNotice.acknowledgementNo ? ` (${selectedNotice.acknowledgementNo})` : ""}
                     </span>
-                    <button
-                      onClick={() => {
-                        toast.success("Receipt Downloaded", "Official portal submission receipt downloaded.");
-                      }}
-                      className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-2 rounded-xl border border-slate-200 flex items-center gap-1"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Ack PDF
-                    </button>
                   </div>
                 ) : (
-                  <button 
-                    onClick={handleGenerateAiDefense}
-                    disabled={isSubmittingReply}
-                    className="bg-btred-logo hover:bg-red-700 text-white text-xs font-black px-4 py-2.5 rounded-xl shadow-md transition flex items-center gap-1.5"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    {isSubmittingReply ? "Synthesizing Defense..." : "Generate AI Legal Defense & Review"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowReplyModal(true)}
+                      className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold px-3.5 py-2 rounded-lg transition flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Mark Filed (ARN)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onDraftNoticeReply) {
+                          onDraftNoticeReply(selectedNotice);
+                        } else if (onNavigateToDrafter) {
+                          onNavigateToDrafter();
+                        } else if (onNavigateTab) {
+                          onNavigateTab("notice-drafter");
+                        }
+                      }}
+                      className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-xs transition flex items-center gap-1.5"
+                    >
+                      <Scale className="w-3.5 h-3.5" />
+                      <span>Draft Reply</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -883,85 +918,170 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
         </div>
       )}
 
-      {/* MODAL 2: AI LEGAL DEFENSE DOCKET MODAL */}
+      {/* MODAL 2: MARK FILED & LOG PORTAL ARN */}
       {showReplyModal && selectedNotice && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 relative animate-in fade-in zoom-in-95">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-4 relative">
             <button
+              type="button"
               onClick={() => setShowReplyModal(false)}
-              className="absolute right-4 top-4 text-slate-600 hover:text-slate-800 p-1"
+              className="absolute right-4 top-4 text-slate-500 hover:text-slate-800 p-1"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
-
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-red-50 text-btred-logo border border-red-200">
-                AI Statutory Defense Dossier
-              </span>
-              <span className="text-xs text-slate-500 font-semibold">{selectedNotice.entityName}</span>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Log Portal Filing Acknowledgement</h3>
+              <p className="text-xs text-slate-500 mt-0.5">{selectedNotice.entityName} &bull; {selectedNotice.section}</p>
             </div>
-
-            <h3 className="text-base sm:text-lg font-black text-slate-900">
-              {aiDefenseData?.subject || `Statutory Submission u/s ${selectedNotice.section} (DIN: ${selectedNotice.dinNumber})`}
-            </h3>
-
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 font-serif text-xs space-y-3 text-slate-800 max-h-72 overflow-y-auto leading-relaxed">
-              <p className="font-bold font-sans text-slate-900">
-                To: {selectedNotice.issuingOfficer || "The Jurisdictional Assessing Officer / NFAC New Delhi"}
-              </p>
-              <p className="font-semibold text-slate-700 font-sans">
-                Subject: Written Submissions in defense of Notice under {selectedNotice.section} (DIN: {selectedNotice.dinNumber})
-              </p>
-              <hr className="border-slate-200" />
-              
-              <div className="space-y-2">
-                {(aiDefenseData?.legalGrounds || [
-                  "1. Lack of Valid Sanction under Section 151: Notice issued without mandatory prior approval of specified authority as held in Ashoka Buildcon Ltd. (SC).",
-                  "2. Legitimate Source of Cash Deposits Proven: Cash deposited represents recorded sales cash receipts already credited in Audited Books of Accounts & Form 3CD u/s 44AB.",
-                  "3. Natural Justice Violation: Under Section 144B(6)(vii), opportunity of personal hearing through video conferencing has not been provided.",
-                  "4. Banking Trail: All consideration paid through account payee RTGS with tax deduction at source under Chapter XVII-B."
-                ]).map((ground: string, idx: number) => {
-                  const parts = ground.split(":");
-                  const heading = parts[0];
-                  const body = parts.slice(1).join(":");
-                  return (
-                    <div key={idx} className="p-2.5 bg-white rounded-xl border border-slate-200">
-                      <span className="font-bold text-slate-900 block font-sans">{heading}</span>
-                      {body && <span className="text-slate-700 text-[11px]">{body}</span>}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <p className="italic text-slate-600 font-sans text-[11px] pt-1">
-                Prayer: In light of statutory provisions, binding judicial precedents, and attached reconciliation exhibits, the proposed demand of {formatCurrencyINR(selectedNotice.demandAmount)} may kindly be dropped in full in the interest of justice.
-              </p>
+            <div className="space-y-2 text-xs">
+              <label className="font-semibold text-slate-700 block">ARN / Acknowledgement No. (Optional)</label>
+              <input
+                type="text"
+                value={ackNumberInput}
+                onChange={(e) => setAckNumberInput(e.target.value)}
+                placeholder="e.g. AA2311260019284 or ITBA Ack No."
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-red-500"
+              />
             </div>
-
-            <div className="pt-2 flex justify-between items-center">
-              <span className="text-[11px] text-slate-500 font-sans">
-                Reviewer: <strong>{selectedNotice.assignedPartner}</strong>
-              </span>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setShowReplyModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900"
-                >
-                  Edit Arguments
-                </button>
-                <button
-                  onClick={handleSignAndSubmitReply}
-                  disabled={isSubmittingReply}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition shadow-md flex items-center gap-1.5"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  Partner Digital Sign &amp; File on Portal
-                </button>
-              </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowReplyModal(false)}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkFiled}
+                disabled={isSubmittingReply}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-lg transition flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{isSubmittingReply ? "Saving..." : "Confirm Filed"}</span>
+              </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* MODAL 3: LOG NOTICE MANUALLY */}
+      {isManualModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleCreateManualNotice} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-3.5 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-sm font-bold text-slate-900">Log Statutory Notice</h3>
+              <button type="button" onClick={() => setIsManualModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Authority</label>
+                <select
+                  value={manualAuthority}
+                  onChange={(e) => setManualAuthority(e.target.value as NoticeRecord["authority"])}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                >
+                  <option value="INCOME_TAX">Income Tax (ITD)</option>
+                  <option value="GST_DEPT">GST Dept</option>
+                  <option value="MCA_ROC">MCA / ROC</option>
+                  <option value="DGGI">DGGI</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Section / Form *</label>
+                <input
+                  type="text"
+                  required
+                  value={manualSection}
+                  onChange={(e) => setManualSection(e.target.value)}
+                  placeholder="e.g. Sec 143(1)(a) / ASMT-10"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">DIN / Reference</label>
+                <input
+                  type="text"
+                  value={manualDin}
+                  onChange={(e) => setManualDin(e.target.value)}
+                  placeholder="ITBA/... or ZA..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Demand (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={manualDemand}
+                  onChange={(e) => setManualDemand(e.target.value)}
+                  placeholder="0"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Due Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={manualDeadline}
+                  onChange={(e) => setManualDeadline(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">AY / Period</label>
+                <input
+                  type="text"
+                  value={manualAy}
+                  onChange={(e) => setManualAy(e.target.value)}
+                  placeholder="AY 2026-27"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div className="text-xs">
+              <label className="font-semibold text-slate-700 block mb-1">Summary</label>
+              <textarea
+                rows={2}
+                value={manualSummary}
+                onChange={(e) => setManualSummary(e.target.value)}
+                placeholder="Key issue raised in notice..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setIsManualModalOpen(false)} className="px-3 py-1.5 text-xs font-semibold text-slate-600">
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingReply}
+                className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-4 py-2 rounded-lg"
+              >
+                {isSubmittingReply ? "Saving..." : "Save Notice"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL 4: UPLOAD & DECRYPT NOTICE PDF */}
+      <NoticeUploadModal
+        isOpen={isUploadModalOpen}
+        onClose={() => setIsUploadModalOpen(false)}
+        clientId={selectedClient && !isFirmWideView ? selectedClient.id : clients?.[0]?.id}
+        clientName={selectedClient && !isFirmWideView ? (selectedClient.tradeName || selectedClient.name) : undefined}
+        clientPan={selectedClient && !isFirmWideView ? selectedClient.pan : undefined}
+        clientGstin={selectedClient && !isFirmWideView ? selectedClient.gstin : undefined}
+        onApplyNoticeData={() => {
+          setIsUploadModalOpen(false);
+          if (onNoticeUpdated) onNoticeUpdated();
+          toast.success("Notice Added", "Parsed notice saved to Notice Docket.");
+        }}
+      />
     </div>
   );
 };

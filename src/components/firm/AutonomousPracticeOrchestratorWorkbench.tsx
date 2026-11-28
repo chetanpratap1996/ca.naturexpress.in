@@ -151,30 +151,30 @@ export default function AutonomousPracticeOrchestratorWorkbench() {
 
         {/* Global Key Metrics - Light Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5 pt-4 border-t border-slate-100 text-xs">
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs">
-            <span className="text-slate-500 font-semibold uppercase text-[10px]">Rule Coverage</span>
-            <p className="text-xl sm:text-2xl font-bold text-emerald-700 mt-0.5">{runReport.overallAutomationScorePct}%</p>
-            <span className="text-[11px] text-slate-500">Automated statutory checks</span>
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs min-w-0 overflow-hidden">
+            <span className="text-slate-500 font-semibold uppercase text-[10px] block truncate">Rule Coverage</span>
+            <p className="text-xl sm:text-2xl font-bold text-emerald-700 mt-0.5 truncate">{runReport.overallAutomationScorePct}%</p>
+            <span className="text-[11px] text-slate-500 block truncate">Automated statutory checks</span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs">
-            <span className="text-slate-500 font-semibold uppercase text-[10px]">Practice Domains</span>
-            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">8 Categories</p>
-            <span className="text-[11px] text-slate-600 font-medium">GST, ITR, 3CD, Bank, TDS, MCA, UDIN, Tally</span>
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs min-w-0 overflow-hidden">
+            <span className="text-slate-500 font-semibold uppercase text-[10px] block truncate">Practice Domains</span>
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5 truncate">8 Categories</p>
+            <span className="text-[11px] text-slate-600 font-medium block truncate">GST, ITR, 3CD, Bank, TDS, MCA, UDIN, Tally</span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs">
-            <span className="text-slate-500 font-semibold uppercase text-[10px]">Statutory Penalties Prevented</span>
-            <p className="text-xl sm:text-2xl font-bold text-red-600 mt-0.5">
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs min-w-0 overflow-hidden">
+            <span className="text-slate-500 font-semibold uppercase text-[10px] block truncate">Penalties Prevented (Est.)</span>
+            <p className="text-xl sm:text-2xl font-bold text-red-600 mt-0.5 truncate">
               ₹{runReport.totalPenaltiesPreventedInr.toLocaleString('en-IN')}
             </p>
-            <span className="text-[11px] text-slate-500">Sec 271D, 271J, 234E &amp; 50</span>
+            <span className="text-[11px] text-slate-500 block truncate">Sec 271D, 271J, 234E &amp; 50</span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs">
-            <span className="text-slate-500 font-semibold uppercase text-[10px]">Tally MOCs Generated</span>
-            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">{runReport.tallyVouchersGeneratedCount} Vouchers</p>
-            <span className="text-[11px] text-slate-500">Posted via Tally XML Bridge</span>
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs min-w-0 overflow-hidden">
+            <span className="text-slate-500 font-semibold uppercase text-[10px] block truncate">Tally MOCs Simulated</span>
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5 truncate">{runReport.tallyVouchersGeneratedCount} Vouchers</p>
+            <span className="text-[11px] text-slate-500 block truncate">Posted via Tally XML Bridge</span>
           </div>
         </div>
       </div>

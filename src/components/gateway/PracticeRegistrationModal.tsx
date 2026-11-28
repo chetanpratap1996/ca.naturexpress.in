@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { BtLogo } from "@/components/shared/BtLogo";
-import type { AuthUser } from "@/lib/auth/session";
+import { AuthUser, setActiveSession } from "@/lib/auth/session";
 import { toast } from "@/components/shared/ToastNotification";
 import { 
   Building2, 
@@ -30,47 +30,57 @@ export const PracticeRegistrationModal: React.FC<PracticeRegistrationModalProps>
 }) => {
   const [firmName, setFirmName] = useState("");
   const [frn, setFrn] = useState("");
+  const [pan, setPan] = useState("");
   const [partnerName, setPartnerName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [city, setCity] = useState("Indore");
+  const [city, setCity] = useState("");
+  const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firmName || !partnerName || !email || !phone) {
-      toast.warning("Missing Fields", "Please fill in all mandatory practice details.");
+    if (!firmName || !frn || !pan || !partnerName || !email || !phone || password.length < 8) {
+      toast.warning(
+        "Missing or Invalid Fields",
+        "Please fill Firm Name, ICAI FRN, Firm PAN, Partner Name, Email, Mobile, and a Password (min 8 chars)."
+      );
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/growth/consultation", {
+      const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
-          name: partnerName.trim(),
-          companyName: `${firmName.trim()} (FRN: ${frn.trim() || "Pending"})`,
+          firmName: firmName.trim(),
+          frn: frn.trim().toUpperCase(),
+          pan: pan.trim().toUpperCase(),
+          partnerName: partnerName.trim(),
           email: email.trim().toLowerCase(),
           phone: phone.trim(),
-          service: "CA Practice Workspace Provisioning",
-          notes: `City: ${city.trim() || "India"} | FRN: ${frn.trim() || "N/A"}`,
+          headOfficeAddress: city.trim() || "India",
+          password,
         }),
       });
       const data = await res.json();
-      if (!res.ok || !data.success) {
-        toast.error("Request Failed", data.error || "Could not submit practice provisioning request.");
+      if (!res.ok || !data.success || !data.user) {
+        toast.error("Registration Failed", data.error || "Could not provision practice workspace.");
         return;
       }
+      setActiveSession(data.user);
       toast.success(
-        "Practice Onboarding Request Submitted",
-        `Thank you, ${partnerName}. Our enterprise provisioning desk will activate ${firmName} and send verified login credentials.`
+        "Practice Workspace Provisioned",
+        `Welcome, ${partnerName}. ${firmName} is ready for Day-1 client onboarding.`
       );
+      onRegistered(data.user);
       onClose();
     } catch {
-      toast.error("Network Error", "Could not reach onboarding server. Please try again.");
+      toast.error("Network Error", "Could not reach registration server. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -132,14 +142,45 @@ export const PracticeRegistrationModal: React.FC<PracticeRegistrationModalProps>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-700">ICAI FRN</label>
+              <label className="text-[11px] font-bold text-slate-700">ICAI FRN *</label>
               <input
                 type="text"
                 value={frn}
                 onChange={(e) => setFrn(e.target.value)}
-                placeholder="022998C"
+                placeholder="e.g. 123456W"
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition uppercase"
+                required
               />
+            </div>
+          </div>
+
+          {/* Firm PAN & City */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-700">Firm PAN *</label>
+              <input
+                type="text"
+                value={pan}
+                onChange={(e) => setPan(e.target.value.toUpperCase())}
+                placeholder="e.g. AABFP1234C"
+                maxLength={10}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition uppercase"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-700">Practice City</label>
+              <div className="relative">
+                <MapPin className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="Mumbai / Delhi / Bengaluru"
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition"
+                />
+              </div>
             </div>
           </div>
 
@@ -152,7 +193,7 @@ export const PracticeRegistrationModal: React.FC<PracticeRegistrationModalProps>
                 type="text"
                 value={partnerName}
                 onChange={(e) => setPartnerName(e.target.value)}
-                placeholder="e.g. CA Gunjan Jain, FCA"
+                placeholder="e.g. CA Rajesh Sharma, FCA"
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition"
                 required
               />
@@ -169,7 +210,7 @@ export const PracticeRegistrationModal: React.FC<PracticeRegistrationModalProps>
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="partner@firm.in"
+                  placeholder="partner@yourfirm.in"
                   className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition"
                   required
                 />
@@ -184,7 +225,7 @@ export const PracticeRegistrationModal: React.FC<PracticeRegistrationModalProps>
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="98937 23639"
+                  placeholder="10-digit mobile number"
                   className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition"
                   required
                 />
@@ -192,17 +233,19 @@ export const PracticeRegistrationModal: React.FC<PracticeRegistrationModalProps>
             </div>
           </div>
 
-          {/* City */}
+          {/* Partner Password */}
           <div className="space-y-1">
-            <label className="text-[11px] font-bold text-slate-700">Practice Headquarter City</label>
+            <label className="text-[11px] font-bold text-slate-700">Partner Account Password * (min 8 chars)</label>
             <div className="relative">
-              <MapPin className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+              <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
               <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="Indore"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Create a strong password"
+                minLength={8}
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800 transition"
+                required
               />
             </div>
           </div>

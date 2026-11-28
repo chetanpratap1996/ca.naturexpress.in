@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateServerRequest } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import { resolveFirmUuid, appendPgAuditLog } from "@/lib/server/pgHelpers";
 import {
@@ -19,6 +20,8 @@ export async function GET(request: NextRequest) {
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
+    const toolError = await enforceToolAccess(auth, "billing-wip");
+    if (toolError) return toolError;
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();

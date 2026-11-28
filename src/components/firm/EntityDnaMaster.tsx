@@ -12,6 +12,7 @@ import {
   evaluateEntityThresholds,
   inferConstitutionFromPan,
   calculateEntityHealthScore,
+  getHealthScoreBreakdown,
   GST_STATE_CODES,
 } from "@/lib/config/entityDna";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
@@ -40,7 +41,6 @@ import {
 } from "lucide-react";
 import { toast } from "@/components/shared/ToastNotification";
 import { useClientContext } from "@/lib/context/ClientContext";
-import { UniversalClientSelector } from "@/components/shared/UniversalClientSelector";
 
 interface EntityDnaMasterProps {
   clients: ClientEntity[];
@@ -117,7 +117,7 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
 }) => {
   const isGstMasterMode = initialTab === "gstins";
   const [activeTab, setActiveTab] = useState<
-    "overview" | "gstins" | "mca" | "banking" | "dsc" | "baselines"
+    "overview" | "gstins" | "mca" | "banking" | "dsc" | "baselines" | "group"
   >(initialTab || "overview");
 
   useEffect(() => {
@@ -148,12 +148,208 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
     () =>
       evaluateEntityThresholds(
         currentClient?.turnoverCr || 0,
-        100 - (currentClient?.digitalTxnPct || 96),
-        false,
-        activeType
+        currentClient?.digitalTxnPct !== undefined ? 100 - currentClient.digitalTxnPct : undefined,
+        currentClient?.hasMsmeSuppliers,
+        activeType,
+        {
+          fy: selectedFy,
+          digitalTxnPct: currentClient?.digitalTxnPct,
+          isProfession: currentClient?.isProfession,
+          paidUpCapitalCr: currentClient?.paidUpCapitalCr,
+          totalBorrowingsCr: currentClient?.totalBorrowingsCr,
+          isHoldingOrSubsidiaryOfPublic: currentClient?.isHoldingOrSubsidiaryOfPublic,
+          historicalMaxTurnoverCr: currentClient?.historicalMaxTurnoverCr,
+          hasMsmeSuppliers: currentClient?.hasMsmeSuppliers,
+        }
       ),
-    [currentClient?.turnoverCr, currentClient?.digitalTxnPct, activeType]
+    [currentClient, activeType, selectedFy]
   );
+
+  const healthBreakdown = useMemo(
+    () => (currentClient ? getHealthScoreBreakdown(currentClient) : []),
+    [currentClient]
+  );
+  const [showHealthBreakdown, setShowHealthBreakdown] = useState(false);
+  const [isSyncingRegistry, setIsSyncingRegistry] = useState(false);
+
+  const groupEntities = useMemo(() => {
+    if (!currentClient) return [];
+    return clients.filter((c) => c.groupId && c.groupId === currentClient.groupId);
+  }, [clients, currentClient]);
+
+  const relatedPartyLinks = useMemo(() => {
+    if (!currentClient || !Array.isArray(currentClient.directors) || currentClient.directors.length === 0) return [];
+    const currentDins = new Set(currentClient.directors.map((d) => d.din));
+    const matches: Array<{ entity: ClientEntity; sharedDins: string[] }> = [];
+    for (const other of clients) {
+      if (other.id === currentClient.id || !Array.isArray(other.directors)) continue;
+      const shared = other.directors.filter((d) => currentDins.has(d.din)).map((d) => `${d.name} (${d.din})`);
+      if (shared.length > 0) matches.push({ entity: other, sharedDins: shared });
+    }
+    return matches;
+  }, [clients, currentClient]);
+
+  const handleSyncRegistry = async () => {
+    if (!currentClient || !onUpdateClient) return;
+    setIsSyncingRegistry(true);
+    try {
+      const res = await fetch("/api/entity/auto-detect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gstin: currentClient.gstin,
+          cin: currentClient.cin,
+          pan: currentClient.pan,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success || !json.data) {
+        toast.warning("Registry Sync", json?.error || "No live registry data returned.");
+        return;
+      }
+      const snap = json.data;
+      await onUpdateClient(currentClient.id, {
+        tradeName: snap.tradeName || currentClient.tradeName,
+        registeredAddress: snap.registeredAddress || currentClient.registeredAddress,
+        gstFilingFrequency: snap.gstFilingFrequency !== "UNREGISTERED" ? snap.gstFilingFrequency : currentClient.gstFilingFrequency,
+      });
+      toast.success("Registry Synced", `Freshness: ${snap.dataFreshness} (${snap.source})`);
+    } catch (err: any) {
+      toast.error("Sync Failed", err?.message || "Could not reach registry.");
+    } finally {
+      setIsSyncingRegistry(false);
+    }
+  };
+
+  // Threshold Verification Drawer State
+  const [isEditingThresholds, setIsEditingThresholds] = useState(false);
+  const [threshForm, setThreshForm] = useState({
+    turnoverCr: "",
+    historicalMaxTurnoverCr: "",
+    digitalTxnPct: "",
+    paidUpCapitalCr: "",
+    totalBorrowingsCr: "",
+    isProfession: false,
+    hasMsmeSuppliers: false,
+    isHoldingOrSubsidiaryOfPublic: false,
+  });
+
+  // Inline CRUD states for Directors, Bank Accounts, and 3-Yr Baselines
+  const [isAddDirectorOpen, setIsAddDirectorOpen] = useState(false);
+  const [dirForm, setDirForm] = useState({ din: "", name: "", pan: "", designation: "Director", appointmentDate: "", dir3KycStatus: "COMPLIANT" as "COMPLIANT" | "OVERDUE" | "DEACTIVATED" });
+
+  const [isAddBankOpen, setIsAddBankOpen] = useState(false);
+  const [bankForm, setBankForm] = useState({ bankName: "", accountNumber: "", accountType: "CURRENT" as "CURRENT" | "SAVINGS" | "CASH_CREDIT" | "OVERDRAFT", ifsc: "", branch: "", statementPassword: "", isPrimary: true });
+
+  const [isAddBaselineOpen, setIsAddBaselineOpen] = useState(false);
+  const [baselineForm, setBaselineForm] = useState({ assessmentYear: "2025-26", formType: "ITR-6", acknowledgementNo: "", filingDate: "", taxPaidAmount: "", refundClaimedAmount: "0" });
+
+  const openThresholdEditor = () => {
+    if (!currentClient) return;
+    setThreshForm({
+      turnoverCr: String(currentClient.turnoverCr ?? 0),
+      historicalMaxTurnoverCr: currentClient.historicalMaxTurnoverCr !== undefined ? String(currentClient.historicalMaxTurnoverCr) : "",
+      digitalTxnPct: currentClient.digitalTxnPct !== undefined ? String(currentClient.digitalTxnPct) : "",
+      paidUpCapitalCr: currentClient.paidUpCapitalCr !== undefined ? String(currentClient.paidUpCapitalCr) : "",
+      totalBorrowingsCr: currentClient.totalBorrowingsCr !== undefined ? String(currentClient.totalBorrowingsCr) : "",
+      isProfession: Boolean(currentClient.isProfession),
+      hasMsmeSuppliers: Boolean(currentClient.hasMsmeSuppliers),
+      isHoldingOrSubsidiaryOfPublic: Boolean(currentClient.isHoldingOrSubsidiaryOfPublic),
+    });
+    setIsEditingThresholds(true);
+  };
+
+  const handleSaveThresholds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentClient || !onUpdateClient) return;
+    await onUpdateClient(currentClient.id, {
+      turnoverCr: parseFloat(threshForm.turnoverCr) || 0,
+      historicalMaxTurnoverCr: threshForm.historicalMaxTurnoverCr.trim() ? parseFloat(threshForm.historicalMaxTurnoverCr) : undefined,
+      digitalTxnPct: threshForm.digitalTxnPct.trim() ? Math.min(100, Math.max(0, parseFloat(threshForm.digitalTxnPct))) : undefined,
+      paidUpCapitalCr: threshForm.paidUpCapitalCr.trim() ? parseFloat(threshForm.paidUpCapitalCr) : undefined,
+      totalBorrowingsCr: threshForm.totalBorrowingsCr.trim() ? parseFloat(threshForm.totalBorrowingsCr) : undefined,
+      isProfession: threshForm.isProfession,
+      hasMsmeSuppliers: threshForm.hasMsmeSuppliers,
+      isHoldingOrSubsidiaryOfPublic: threshForm.isHoldingOrSubsidiaryOfPublic,
+    });
+    setIsEditingThresholds(false);
+    toast.success("Statutory Inputs Saved", "Thresholds recalculated from verified figures.");
+  };
+
+  const handleAddDirector = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentClient || !onUpdateClient || !dirForm.din.trim() || !dirForm.name.trim()) return;
+    const next = [
+      ...(currentClient.directors || []).filter((d) => d.din !== dirForm.din.trim()),
+      {
+        din: dirForm.din.trim(),
+        name: dirForm.name.trim(),
+        pan: dirForm.pan.trim().toUpperCase() || undefined,
+        designation: dirForm.designation.trim() || "Director",
+        appointmentDate: dirForm.appointmentDate || new Date().toISOString().split("T")[0],
+        dir3KycStatus: dirForm.dir3KycStatus,
+      },
+    ];
+    await onUpdateClient(currentClient.id, { directors: next });
+    setDirForm({ din: "", name: "", pan: "", designation: "Director", appointmentDate: "", dir3KycStatus: "COMPLIANT" });
+    setIsAddDirectorOpen(false);
+    toast.success("Director Added", `${dirForm.name.trim()} (DIN: ${dirForm.din.trim()}) saved.`);
+  };
+
+  const handleRemoveDirector = async (din: string) => {
+    if (!currentClient || !onUpdateClient) return;
+    await onUpdateClient(currentClient.id, { directors: (currentClient.directors || []).filter((d) => d.din !== din) });
+    toast.success("Director Removed", `DIN ${din} removed.`);
+  };
+
+  const handleAddBank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentClient || !onUpdateClient || !bankForm.bankName.trim() || !bankForm.accountNumber.trim()) return;
+    const next = [
+      ...(currentClient.bankAccounts || []),
+      {
+        id: `bank-${Date.now()}`,
+        bankName: bankForm.bankName.trim(),
+        accountNumber: bankForm.accountNumber.trim(),
+        accountType: bankForm.accountType,
+        ifsc: bankForm.ifsc.trim().toUpperCase(),
+        branch: bankForm.branch.trim() || "Main",
+        statementPassword: bankForm.statementPassword.trim() || undefined,
+        isPrimary: bankForm.isPrimary,
+      },
+    ];
+    await onUpdateClient(currentClient.id, { bankAccounts: next });
+    setBankForm({ bankName: "", accountNumber: "", accountType: "CURRENT", ifsc: "", branch: "", statementPassword: "", isPrimary: false });
+    setIsAddBankOpen(false);
+    toast.success("Bank Account Saved", `${bankForm.bankName.trim()} added.`);
+  };
+
+  const handleRemoveBank = async (id: string) => {
+    if (!currentClient || !onUpdateClient) return;
+    await onUpdateClient(currentClient.id, { bankAccounts: (currentClient.bankAccounts || []).filter((b) => b.id !== id) });
+    toast.success("Bank Account Removed", "Account deleted from client master.");
+  };
+
+  const handleAddBaseline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentClient || !onUpdateClient || !baselineForm.acknowledgementNo.trim()) return;
+    const next = [
+      ...(currentClient.complianceBaselines || []).filter((b) => b.assessmentYear !== baselineForm.assessmentYear),
+      {
+        assessmentYear: baselineForm.assessmentYear,
+        formType: baselineForm.formType,
+        acknowledgementNo: baselineForm.acknowledgementNo.trim(),
+        filingDate: baselineForm.filingDate || new Date().toISOString().split("T")[0],
+        taxPaidAmount: Number(baselineForm.taxPaidAmount) || 0,
+        refundClaimedAmount: Number(baselineForm.refundClaimedAmount) || 0,
+        status: "PROCESSED_143_1" as const,
+      },
+    ];
+    await onUpdateClient(currentClient.id, { complianceBaselines: next });
+    setBaselineForm({ assessmentYear: "2025-26", formType: "ITR-6", acknowledgementNo: "", filingDate: "", taxPaidAmount: "", refundClaimedAmount: "0" });
+    setIsAddBaselineOpen(false);
+    toast.success("Baseline Saved", `AY ${baselineForm.assessmentYear} ITR record saved.`);
+  };
 
   const healthScore = useMemo(() => {
     if (!currentClient) return 100;
@@ -517,9 +713,19 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
             {!isGstMasterMode && (
               <>
                 <span className="text-slate-300">•</span>
-                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  Health: {healthScore}%
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHealthBreakdown((v) => !v)}
+                  className={`text-xs font-semibold border px-2 py-0.5 rounded-full transition ${
+                    healthScore >= 80
+                      ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                      : healthScore >= 50
+                      ? "text-amber-700 bg-amber-50 border-amber-200"
+                      : "text-rose-700 bg-rose-50 border-rose-200"
+                  }`}
+                >
+                  Health: {healthScore}% {healthBreakdown.length > 0 ? `(${healthBreakdown.length} gaps)` : ""}
+                </button>
               </>
             )}
           </div>
@@ -537,9 +743,37 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <UniversalClientSelector variant="full" />
-
+        <div className="flex flex-wrap items-center gap-2">
+          {!isGstMasterMode && onOpenDiagnosticModal && (
+            <button
+              type="button"
+              onClick={onOpenDiagnosticModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-btred-logo hover:bg-red-700 text-white text-xs font-bold shadow-xs transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add / Import Client</span>
+            </button>
+          )}
+          {!isGstMasterMode && onUpdateClient && (
+            <>
+              <button
+                type="button"
+                onClick={handleSyncRegistry}
+                disabled={isSyncingRegistry}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingRegistry ? "animate-spin" : ""}`} />
+                <span>{isSyncingRegistry ? "Syncing..." : "Sync Registry"}</span>
+              </button>
+              <button
+                onClick={openThresholdEditor}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-black text-white text-xs font-semibold transition"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit Statutory Inputs</span>
+              </button>
+            </>
+          )}
           {isGstMasterMode && onUpdateClient && (
             <button
               onClick={openAddGstinModal}
@@ -552,6 +786,28 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
         </div>
       </div>
 
+      {/* Explainable Health Score Breakdown Strip */}
+      {!isGstMasterMode && showHealthBreakdown && healthBreakdown.length > 0 && (
+        <div className="bg-amber-50/60 border border-amber-200 rounded-xl p-3 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-bold text-amber-900 mr-1">Health Deductions:</span>
+          {healthBreakdown.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.targetTab === "thresholds") openThresholdEditor();
+                else setActiveTab(item.targetTab);
+                setShowHealthBreakdown(false);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-slate-800 hover:border-amber-400 font-medium inline-flex items-center gap-1.5 transition"
+            >
+              <span className="font-mono font-bold text-rose-600">{item.points}</span>
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Sub-Tabs Navigation: Focused in GSTIN Master mode; full in Client Master mode */}
       {!isGstMasterMode && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-b border-slate-200">
@@ -562,6 +818,7 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
             { id: "banking", label: `Bank & Logins (${currentClient.bankAccounts?.length || 0})`, icon: CreditCard },
             { id: "dsc", label: `DSC Tokens (${currentClient.dscVault?.length || 0})`, icon: KeyRound },
             { id: "baselines", label: "3-Yr Financials", icon: Calendar },
+            { id: "group", label: `Group (${groupEntities.length})`, icon: Building2 },
           ].map((tab) => {
             const Icon = tab.icon;
             return (
@@ -859,34 +1116,36 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl">
+              <div className={`border p-3.5 rounded-xl ${thresholds.taxAuditStatus === "NEEDS_VERIFICATION" ? "bg-amber-50/60 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
                 <span className="text-[10px] text-slate-500 uppercase font-bold block">Tax Audit u/s 44AB</span>
-                <div className="text-sm font-black mt-1 text-slate-900">
-                  {thresholds.taxAuditApplicable ? "Mandatory (3CD)" : "Exempt"}
+                <div className={`text-sm font-black mt-1 ${thresholds.taxAuditStatus === "APPLICABLE" ? "text-rose-700" : thresholds.taxAuditStatus === "NEEDS_VERIFICATION" ? "text-amber-700" : "text-slate-900"}`}>
+                  {thresholds.taxAuditStatus === "APPLICABLE" ? "Mandatory (3CD)" : thresholds.taxAuditStatus === "NEEDS_VERIFICATION" ? "Verify Inputs" : "Exempt"}
                 </div>
-                <div className="text-[10px] text-slate-500 mt-1 font-mono">
-                  Limit: ₹{thresholds.auditThresholdCr} Cr
-                </div>
-              </div>
-              <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl">
-                <span className="text-[10px] text-slate-500 uppercase font-bold block">e-Invoicing Mandate</span>
-                <div className="text-sm font-black mt-1 text-slate-900">
-                  {thresholds.eInvoicingMandatory ? "Active (₹5 Cr+)" : "Exempt"}
-                </div>
-                <div className="text-[10px] text-slate-500 mt-1 font-mono">
-                  Turnover: ₹{currentClient.turnoverCr} Cr
+                <div className="text-[10px] text-slate-500 mt-1">
+                  {thresholds.taxAuditReason}
                 </div>
               </div>
-              <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl">
+              <div className={`border p-3.5 rounded-xl ${thresholds.eInvoicingStatus === "NEEDS_VERIFICATION" ? "bg-amber-50/60 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
+                <span className="text-[10px] text-slate-500 uppercase font-bold block">e-Invoicing (Rule 48(4))</span>
+                <div className={`text-sm font-black mt-1 ${thresholds.eInvoicingStatus === "APPLICABLE" ? "text-purple-700" : thresholds.eInvoicingStatus === "NEEDS_VERIFICATION" ? "text-amber-700" : "text-slate-900"}`}>
+                  {thresholds.eInvoicingStatus === "APPLICABLE" ? "Mandatory (₹5 Cr+)" : thresholds.eInvoicingStatus === "NEEDS_VERIFICATION" ? "Verify History" : "Exempt"}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1">
+                  {thresholds.eInvoicingReason}
+                </div>
+              </div>
+              <div className={`border p-3.5 rounded-xl ${thresholds.caroStatus === "NEEDS_VERIFICATION" ? "bg-amber-50/60 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
                 <span className="text-[10px] text-slate-500 uppercase font-bold block">CARO 2020</span>
-                <div className="text-sm font-black mt-1 text-slate-900">
-                  {thresholds.caroApplicable ? "Mandatory" : "Exempt"}
+                <div className={`text-sm font-black mt-1 ${thresholds.caroStatus === "APPLICABLE" ? "text-rose-700" : thresholds.caroStatus === "NEEDS_VERIFICATION" ? "text-amber-700" : "text-slate-900"}`}>
+                  {thresholds.caroStatus === "APPLICABLE" ? "Mandatory" : thresholds.caroStatus === "NEEDS_VERIFICATION" ? "Verify Capital" : "Exempt"}
                 </div>
-                <div className="text-[10px] text-slate-500 mt-1">Schedule III</div>
+                <div className="text-[10px] text-slate-500 mt-1">{thresholds.caroReason}</div>
               </div>
-              <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl">
+              <div className={`border p-3.5 rounded-xl ${thresholds.msmeStatus === "NEEDS_VERIFICATION" ? "bg-amber-50/60 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
                 <span className="text-[10px] text-slate-500 uppercase font-bold block">MSME Sec 43B(h)</span>
-                <div className="text-sm font-black mt-1 text-rose-800">15 / 45 Day Rule</div>
+                <div className={`text-sm font-black mt-1 ${thresholds.msmeStatus === "APPLICABLE" ? "text-rose-800" : thresholds.msmeStatus === "NEEDS_VERIFICATION" ? "text-amber-700" : "text-slate-700"}`}>
+                  {thresholds.msmeStatus === "APPLICABLE" ? "15 / 45 Day Rule" : thresholds.msmeStatus === "NEEDS_VERIFICATION" ? "Verify Creditors" : "No MSME Vendors"}
+                </div>
                 <div className="text-[10px] text-slate-500 mt-1">Clause 22 Audit</div>
               </div>
             </div>
@@ -916,25 +1175,61 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
       )}
 
       {!isGstMasterMode && activeTab === "mca" && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">MCA / ROC Directors &amp; Secretarial Register</h3>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">Directors &amp; DIN Register</h3>
+            {onUpdateClient && (
+              <button
+                type="button"
+                onClick={() => setIsAddDirectorOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Director
+              </button>
+            )}
+          </div>
+
+          {isAddDirectorOpen && (
+            <form onSubmit={handleAddDirector} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+              <input required placeholder="8-digit DIN *" maxLength={8} value={dirForm.din} onChange={(e) => setDirForm((p) => ({ ...p, din: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <input required placeholder="Full Name *" value={dirForm.name} onChange={(e) => setDirForm((p) => ({ ...p, name: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white" />
+              <input placeholder="PAN (optional)" maxLength={10} value={dirForm.pan} onChange={(e) => setDirForm((p) => ({ ...p, pan: e.target.value.toUpperCase() }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono uppercase" />
+              <input placeholder="Designation" value={dirForm.designation} onChange={(e) => setDirForm((p) => ({ ...p, designation: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white" />
+              <select value={dirForm.dir3KycStatus} onChange={(e) => setDirForm((p) => ({ ...p, dir3KycStatus: e.target.value as any }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold">
+                <option value="COMPLIANT">DIR-3 KYC: Compliant</option>
+                <option value="OVERDUE">DIR-3 KYC: Overdue</option>
+                <option value="DEACTIVATED">DIR-3 KYC: Deactivated</option>
+              </select>
+              <button type="submit" className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Save Director</button>
+            </form>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {currentClient.directors && currentClient.directors.length > 0 ? (
               currentClient.directors.map((d) => (
                 <div key={d.din} className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-slate-800">DIN: {d.din}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {d.dir3KycStatus}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border ${
+                        d.dir3KycStatus === "COMPLIANT" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-rose-50 text-rose-700 border-rose-200"
+                      }`}>
+                        {d.dir3KycStatus}
+                      </span>
+                      {onUpdateClient && (
+                        <button type="button" onClick={() => handleRemoveDirector(d.din)} className="text-slate-400 hover:text-rose-600">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <h4 className="font-bold text-sm text-slate-900">{d.name}</h4>
-                  <div className="text-xs text-slate-500">{d.designation}</div>
+                  <div className="text-xs text-slate-500">{d.designation}{d.pan ? ` • ${d.pan}` : ""}</div>
                 </div>
               ))
             ) : (
               <div className="col-span-3 p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-                No MCA directors recorded for {currentClient.name}.
+                No directors recorded. Add DIN details to track DIR-3 KYC.
               </div>
             )}
           </div>
@@ -942,8 +1237,40 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
       )}
 
       {!isGstMasterMode && activeTab === "banking" && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">Assessee Bank Accounts</h3>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <h3 className="text-sm font-bold text-slate-900">Bank Accounts &amp; Portal Logins</h3>
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                Portal Logins in Vault: {currentClient.portalCredentialsCount ?? 0}
+              </span>
+            </div>
+            {onUpdateClient && (
+              <button
+                type="button"
+                onClick={() => setIsAddBankOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Bank Account
+              </button>
+            )}
+          </div>
+
+          {isAddBankOpen && (
+            <form onSubmit={handleAddBank} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+              <input required placeholder="Bank Name *" value={bankForm.bankName} onChange={(e) => setBankForm((p) => ({ ...p, bankName: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white" />
+              <input required placeholder="Account Number *" value={bankForm.accountNumber} onChange={(e) => setBankForm((p) => ({ ...p, accountNumber: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <input required placeholder="IFSC *" maxLength={11} value={bankForm.ifsc} onChange={(e) => setBankForm((p) => ({ ...p, ifsc: e.target.value.toUpperCase() }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono uppercase" />
+              <select value={bankForm.accountType} onChange={(e) => setBankForm((p) => ({ ...p, accountType: e.target.value as any }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+                <option value="CURRENT">Current A/c</option>
+                <option value="CASH_CREDIT">Cash Credit / OD</option>
+                <option value="SAVINGS">Savings A/c</option>
+              </select>
+              <input placeholder="Statement PDF Password" value={bankForm.statementPassword} onChange={(e) => setBankForm((p) => ({ ...p, statementPassword: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <button type="submit" className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Save Account</button>
+            </form>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {currentClient.bankAccounts && currentClient.bankAccounts.length > 0 ? (
               currentClient.bankAccounts.map((b) => {
@@ -952,11 +1279,18 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
                   <div key={b.id} className="border border-slate-200 rounded-xl p-4 bg-slate-50/60 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-xs text-slate-900">{b.bankName}</span>
-                      {b.isPrimary && (
-                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-emerald-100 text-emerald-800">
-                          Primary
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {b.isPrimary && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-emerald-100 text-emerald-800">
+                            Primary
+                          </span>
+                        )}
+                        {onUpdateClient && (
+                          <button type="button" onClick={() => handleRemoveBank(b.id)} className="text-slate-400 hover:text-rose-600">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs font-mono">
                       <div>
@@ -989,8 +1323,10 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
       )}
 
       {!isGstMasterMode && activeTab === "dsc" && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">DSC Token Register</h3>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">DSC Tokens (Synced from DSC Vault)</h3>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {currentClient.dscVault && currentClient.dscVault.length > 0 ? (
               currentClient.dscVault.map((dsc) => (
@@ -1006,7 +1342,7 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
               ))
             ) : (
               <div className="col-span-3 p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-                No physical DSC tokens assigned.
+                No DSC tokens linked. Register tokens in the DSC &amp; Keys Vault tab.
               </div>
             )}
           </div>
@@ -1014,8 +1350,31 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
       )}
 
       {!isGstMasterMode && activeTab === "baselines" && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">Past Statutory Filings</h3>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">3-Year Statutory Baselines</h3>
+            {onUpdateClient && (
+              <button
+                type="button"
+                onClick={() => setIsAddBaselineOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Prior Filing
+              </button>
+            )}
+          </div>
+
+          {isAddBaselineOpen && (
+            <form onSubmit={handleAddBaseline} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+              <input required placeholder="AY (e.g. 2025-26) *" value={baselineForm.assessmentYear} onChange={(e) => setBaselineForm((p) => ({ ...p, assessmentYear: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <input required placeholder="Form (e.g. ITR-6) *" value={baselineForm.formType} onChange={(e) => setBaselineForm((p) => ({ ...p, formType: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <input required placeholder="Acknowledgement No *" value={baselineForm.acknowledgementNo} onChange={(e) => setBaselineForm((p) => ({ ...p, acknowledgementNo: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <input type="date" value={baselineForm.filingDate} onChange={(e) => setBaselineForm((p) => ({ ...p, filingDate: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white" />
+              <input type="number" min={0} placeholder="Tax Paid (₹)" value={baselineForm.taxPaidAmount} onChange={(e) => setBaselineForm((p) => ({ ...p, taxPaidAmount: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+              <button type="submit" className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Save Baseline</button>
+            </form>
+          )}
+
           {currentClient.complianceBaselines && currentClient.complianceBaselines.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden">
@@ -1046,6 +1405,133 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
               No historical baselines imported yet.
             </div>
           )}
+        </div>
+      )}
+
+      {!isGstMasterMode && activeTab === "group" && (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Promoter Group: {currentClient.groupName}
+                </h3>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 font-bold text-slate-800">
+                  Entities: {groupEntities.length}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 font-bold text-slate-800">
+                  Group Turnover: ₹{groupEntities.reduce((s, e) => s + (e.turnoverCr || 0), 0).toFixed(2)} Cr
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {groupEntities.map((ent) => (
+                <button
+                  key={ent.id}
+                  type="button"
+                  onClick={() => selectClient(ent)}
+                  className={`text-left border rounded-xl p-3.5 transition ${
+                    ent.id === currentClient.id
+                      ? "border-red-300 bg-red-50/40"
+                      : "border-slate-200 bg-slate-50/50 hover:bg-slate-100"
+                  }`}
+                >
+                  <div className="font-bold text-xs text-slate-900 truncate">{ent.name}</div>
+                  <div className="text-[11px] font-mono text-slate-600 mt-1">
+                    {ent.pan} • ₹{ent.turnoverCr || 0} Cr
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{ent.type}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Cross-Entity Related-Party Radar (Sec 185 / 40A(2)(b) / Rule 28)
+            </h3>
+            {relatedPartyLinks.length > 0 ? (
+              <div className="space-y-2">
+                {relatedPartyLinks.map((link) => (
+                  <div key={link.entity.id} className="border border-amber-200 bg-amber-50/50 rounded-xl p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-slate-900">{link.entity.name}</span>
+                      <span className="font-mono text-slate-600 ml-2">({link.entity.pan})</span>
+                      <div className="text-[11px] text-amber-900 mt-0.5">
+                        Shared Directors/KMP: {link.sharedDins.join(", ")}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px] shrink-0">
+                      Related Party Flag
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-4 text-xs text-slate-500 bg-slate-50 rounded-xl">
+                No shared DINs detected across other firm entities. Add Directors in the Directors &amp; DINs tab to enable cross-entity detection.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: VERIFY STATUTORY THRESHOLD INPUTS */}
+      {isEditingThresholds && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="font-bold text-slate-900 text-sm">Verify Statutory Threshold Inputs</h3>
+              <button type="button" onClick={() => setIsEditingThresholds(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveThresholds} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Current FY Turnover (₹ Cr)</label>
+                  <input type="number" step="0.01" min={0} value={threshForm.turnoverCr} onChange={(e) => setThreshForm((p) => ({ ...p, turnoverCr: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono" />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Max Turnover Since FY17-18 (₹ Cr)</label>
+                  <input type="number" step="0.01" min={0} placeholder="For e-Invoicing" value={threshForm.historicalMaxTurnoverCr} onChange={(e) => setThreshForm((p) => ({ ...p, historicalMaxTurnoverCr: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono" />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Digital Receipts % (0-100)</label>
+                  <input type="number" step="1" min={0} max={100} placeholder="Blank = Unverified" value={threshForm.digitalTxnPct} onChange={(e) => setThreshForm((p) => ({ ...p, digitalTxnPct: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono" />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Paid-up Cap + Reserves (₹ Cr)</label>
+                  <input type="number" step="0.01" min={0} placeholder="For CARO 2020" value={threshForm.paidUpCapitalCr} onChange={(e) => setThreshForm((p) => ({ ...p, paidUpCapitalCr: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono" />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Total Borrowings (₹ Cr)</label>
+                  <input type="number" step="0.01" min={0} placeholder="For CARO 2020" value={threshForm.totalBorrowingsCr} onChange={(e) => setThreshForm((p) => ({ ...p, totalBorrowingsCr: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono" />
+                </div>
+              </div>
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center gap-2 font-semibold text-slate-700">
+                  <input type="checkbox" checked={threshForm.isProfession} onChange={(e) => setThreshForm((p) => ({ ...p, isProfession: e.target.checked }))} />
+                  Notified Profession u/s 44AA/44ADA (₹50L / ₹75L Tax Audit limit)
+                </label>
+                <label className="flex items-center gap-2 font-semibold text-slate-700">
+                  <input type="checkbox" checked={threshForm.hasMsmeSuppliers} onChange={(e) => setThreshForm((p) => ({ ...p, hasMsmeSuppliers: e.target.checked }))} />
+                  Has Udyam Micro/Small Suppliers (Sec 43B(h) &amp; MSME-1)
+                </label>
+                <label className="flex items-center gap-2 font-semibold text-slate-700">
+                  <input type="checkbox" checked={threshForm.isHoldingOrSubsidiaryOfPublic} onChange={(e) => setThreshForm((p) => ({ ...p, isHoldingOrSubsidiaryOfPublic: e.target.checked }))} />
+                  Holding / Subsidiary of a Public Company (CARO Mandatory)
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button type="button" onClick={() => setIsEditingThresholds(false)} className="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-red-600 text-white font-bold">Save &amp; Recalculate</button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

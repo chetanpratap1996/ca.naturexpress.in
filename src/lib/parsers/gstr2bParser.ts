@@ -6,7 +6,7 @@
  * - Tally Prime Purchase Voucher XML exports
  */
 
-import { Gstr2bInvoice, BooksPurchaseInvoice } from "@/lib/gst/recoMatcher";
+import type { Gstr2bInvoice, BooksPurchaseInvoice } from "@/lib/gst/recoMatcher";
 
 export interface Gstr2bParseResult {
   success: boolean;

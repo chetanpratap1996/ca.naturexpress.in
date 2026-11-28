@@ -7,7 +7,7 @@ import { toast } from "@/components/shared/ToastNotification";
 import { ClientEntity } from "@/lib/types";
 import { useClientContext } from "@/lib/context/ClientContext";
 import { ClientGateEmptyState } from "@/components/shared/ClientGateEmptyState";
-import { readClientTaxBridge, syncClientTaxBridgeFromServer, TAX_BRIDGE_EVENT } from "@/lib/taxAudit/clientTaxBridge";
+import { readClientTaxBridge, syncClientTaxBridgeFromServer, writeClientTaxBridge, TAX_BRIDGE_EVENT } from "@/lib/taxAudit/clientTaxBridge";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 import { TaxAdvisoryDossierModal, DossierComputationData } from "./TaxAdvisoryDossierModal";
 import { Form16AisUploadModal, ExtractedTaxData } from "./Form16AisUploadModal";
@@ -546,6 +546,21 @@ export const ItrComputationEngine: React.FC<ItrComputationEngineProps> = ({
       const data = await res.json();
       if (data.success) {
         playSuccessChime();
+        const targetClientId = selectedProfileId;
+        if (targetClientId) {
+          const isOld = calculation.recommendedRegime === "OLD";
+          const totalIncome = isOld ? calculation.taxableOrdinaryOld : calculation.taxableOrdinaryNew;
+          const totalTax = isOld ? (calculation as any).totalTaxOld : (calculation as any).totalTaxNew;
+          const netPayable = (totalTax || 0) - (calculation.totalPrepaid || 0);
+          writeClientTaxBridge(targetClientId, assessmentYear.replace("AY ", ""), {
+            itrSyncedAt: new Date().toISOString(),
+            itrTotalIncome: totalIncome || 0,
+            itrNetPayableOrRefund: netPayable,
+            regimeChoice: isOld ? "Old Regime" : "Sec 115BAC (New)",
+            regimeTaxSavings: Math.abs(data.data?.difference || 0),
+            itrFormType: isPresumptive ? "ITR-4" : (calculation.pgbp > 0 ? "ITR-3" : "ITR-1/2"),
+          });
+        }
         setSavedStatus("SAVED");
         toast.success(
           "Computation Locked & Saved to Practice DB",

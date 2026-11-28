@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
 import { DscRecord, PortalCredential, ClientEntity, PortalType } from "@/lib/types";
 import { toast } from "@/components/shared/ToastNotification";
+import { useClientContext } from "@/lib/context/ClientContext";
 import {
   KeyRound,
   ShieldCheck,
@@ -119,9 +120,12 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
   onCreateDsc,
   onDeleteDsc,
 }) => {
+  const { selectedClient: activeContextClient } = useClientContext();
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<"all" | "credentials" | "dsc">("all");
   const [portalFilter, setPortalFilter] = useState<string>("ALL");
+  const [scopeToActiveClient, setScopeToActiveClient] = useState<boolean>(false);
+  const [expiringOnly, setExpiringOnly] = useState<boolean>(false);
 
   // Mask toggles per credential id
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
@@ -133,8 +137,21 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
   const [isAddDscModalOpen, setIsAddDscModalOpen] = useState(false);
   const [checkoutModalToken, setCheckoutModalToken] = useState<DscRecord | null>(null);
-  const [selectedStaff, setSelectedStaff] = useState<string>("Kriti Jain (Article Trainee)");
+  const [staffDirectory, setStaffDirectory] = useState<Array<{ id: string; fullName: string; role: string }>>([]);
+  const [selectedStaff, setSelectedStaff] = useState<string>("");
   const [checkoutPurpose, setCheckoutPurpose] = useState<string>("Statutory Filing Sign-off");
+
+  useEffect(() => {
+    fetch("/api/staff")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.staff) && d.staff.length > 0) {
+          setStaffDirectory(d.staff);
+          setSelectedStaff((prev) => prev || `${d.staff[0].fullName} (${d.staff[0].role})`);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [actionSuccessToast, setActionSuccessToast] = useState<string | null>(null);
 
   // Bulk import state
@@ -231,7 +248,21 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
 
   // Toggle Reveal
   const toggleReveal = (id: string) => {
-    setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setRevealedIds((prev) => {
+      const nextVal = !prev[id];
+      if (nextVal) {
+        fetch("/api/audit-trail", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "Vault Credential Revealed",
+            category: "SECURITY",
+            details: `Revealed masked credential/PIN for record ${id}`,
+          }),
+        }).catch(() => {});
+      }
+      return { ...prev, [id]: nextVal };
+    });
   };
 
   // Save Credential
@@ -479,6 +510,9 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
   // Filtered lists
   const filteredCredentials = useMemo(() => {
     return credentials.filter((c) => {
+      if (scopeToActiveClient && activeContextClient && c.entityId !== activeContextClient.id) {
+        return false;
+      }
       const q = search.toLowerCase();
       const matchesSearch =
         c.entityName.toLowerCase().includes(q) ||
@@ -492,10 +526,16 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
       }
       return matchesSearch;
     });
-  }, [credentials, search, portalFilter]);
+  }, [credentials, search, portalFilter, scopeToActiveClient, activeContextClient]);
 
   const filteredDscTokens = useMemo(() => {
     return tokens.filter((t) => {
+      if (scopeToActiveClient && activeContextClient && t.entityId !== activeContextClient.id) {
+        return false;
+      }
+      if (expiringOnly && t.daysToExpiry > 30 && t.expiryStatus !== "EXPIRED") {
+        return false;
+      }
       const q = search.toLowerCase();
       return (
         t.entityName.toLowerCase().includes(q) ||
@@ -505,7 +545,7 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
         t.vaultSlot.toLowerCase().includes(q)
       );
     });
-  }, [tokens, search]);
+  }, [tokens, search, scopeToActiveClient, activeContextClient, expiringOnly]);
 
   const expiringDscCount = tokens.filter((t) => t.daysToExpiry <= 30 || t.expiryStatus === "EXPIRED").length;
   const checkedOutDscCount = tokens.filter((t) => t.currentCustodian !== "Firm Master Safe").length;
@@ -546,6 +586,30 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          {activeContextClient && (
+            <button
+              type="button"
+              onClick={() => setScopeToActiveClient((v) => !v)}
+              className={`text-xs font-bold px-3 py-2 rounded-xl border transition ${
+                scopeToActiveClient
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              {scopeToActiveClient ? `Client: ${activeContextClient.name.slice(0, 18)}` : "All Clients"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpiringOnly((v) => !v)}
+            className={`text-xs font-bold px-3 py-2 rounded-xl border transition ${
+              expiringOnly
+                ? "bg-amber-600 text-white border-amber-600"
+                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            Expiring ≤30d ({expiringDscCount})
+          </button>
           <button
             onClick={openNewCredModal}
             className="bg-btred-logo hover:bg-red-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm"
@@ -1489,9 +1553,18 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
                   onChange={(e) => setSelectedStaff(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none"
                 >
-                  <option value="Kriti Jain (Article Trainee)">Kriti Jain (Article Trainee)</option>
-                  <option value="CA Gunjan Jain (Partner)">CA Gunjan Jain (Partner)</option>
-                  <option value="Audit Senior">Audit Senior</option>
+                  {staffDirectory.length > 0 ? (
+                    staffDirectory.map((s) => {
+                      const label = `${s.fullName} (${s.role})`;
+                      return (
+                        <option key={s.id} value={label}>
+                          {label}
+                        </option>
+                      );
+                    })
+                  ) : (
+                    <option value="Practice Staff">Practice Staff</option>
+                  )}
                 </select>
               </div>
 

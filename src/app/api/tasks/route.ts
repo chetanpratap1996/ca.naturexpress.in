@@ -52,15 +52,22 @@ export async function GET(request: NextRequest) {
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
+    const rawLimit = parseInt(request.nextUrl.searchParams.get("limit") || "2500", 10) || 2500;
+    const limit = Math.min(3000, Math.max(1, rawLimit));
+    const page = Math.max(1, parseInt(request.nextUrl.searchParams.get("page") || "1", 10) || 1);
+    const offset = (page - 1) * limit;
+
     const [{ rows: entRows }, { rows: taskRows }, { rows: userRows }, gstMetaRecs] = await Promise.all([
-      pool.query("SELECT id, entity_name, group_id FROM public.client_entities WHERE firm_id = $1", [firmId]),
+      pool.query("SELECT id, entity_name, group_id FROM public.client_entities WHERE firm_id = $1 LIMIT 2000", [firmId]),
       auth.role === "CLIENT" && auth.clientEntityId && UUID_REGEX.test(auth.clientEntityId)
-        ? pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 AND entity_id = $2 ORDER BY due_date ASC", [
+        ? pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 AND entity_id = $2 ORDER BY due_date ASC LIMIT $3 OFFSET $4", [
             firmId,
             auth.clientEntityId,
+            limit,
+            offset,
           ])
-        : pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 ORDER BY due_date ASC", [firmId]),
-      pool.query("SELECT id, full_name FROM public.users WHERE firm_id = $1", [firmId]),
+        : pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3", [firmId, limit, offset]),
+      pool.query("SELECT id, full_name FROM public.users WHERE firm_id = $1 LIMIT 500", [firmId]),
       listWorkspaceRecords<any>(firmId, "GST_FILING_METADATA"),
     ]);
 

@@ -220,7 +220,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           {!isClientMode && (
             <div className="flex items-center gap-1.5 sm:gap-2 flex-1 justify-center max-w-3xl min-w-0">
               {/* Active Client Context Switcher Pill */}
-              <div className="flex items-center h-9 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-2.5 gap-1.5 min-w-0 transition shadow-2xs shrink-0">
+              <div className="flex items-center h-9 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl px-2.5 gap-1.5 min-w-0 transition shadow-2xs">
                 <button
                   type="button"
                   onClick={() => openCommandPalette("CLIENTS")}
@@ -228,41 +228,21 @@ export const TopNav: React.FC<TopNavProps> = ({
                   title="Select or switch active client"
                 >
                   <Building2 className={`w-3.5 h-3.5 shrink-0 ${selectedClient && !isFirmWideView ? "text-btred-logo" : "text-slate-500"}`} />
-                  <span className="text-xs font-bold text-slate-900 truncate max-w-[120px] sm:max-w-[170px] lg:max-w-[200px] whitespace-nowrap">
+                  <span className="text-xs font-bold text-slate-900 truncate max-w-[110px] sm:max-w-[160px] lg:max-w-[190px] whitespace-nowrap">
                     {selectedClient && !isFirmWideView
                       ? selectedClient.tradeName || selectedClient.name
                       : "All Clients"}
                   </span>
+                  {selectedClient && !isFirmWideView && (selectedGstin || selectedClient.gstin) && (
+                    <span className="hidden 2xl:inline font-mono text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 shrink-0 whitespace-nowrap">
+                      {selectedGstin || selectedClient.gstin}
+                    </span>
+                  )}
                   <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                 </button>
 
-                {selectedClient && !isFirmWideView && (
-                  <>
-                    <span className="h-4 w-px bg-slate-200 shrink-0" aria-hidden="true" />
-                    <button
-                      type="button"
-                      onClick={() => clearClientContext()}
-                      className="p-0.5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700 shrink-0"
-                      title="Clear client filter (Show All Clients)"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {/* Separate Enterprise GSTIN / State Context Pill */}
-              {availableGstins.length > 0 && selectedClient && !isFirmWideView && (() => {
-                const activeGstinObj =
-                  availableGstins.find((g) => g.gstin === selectedGstin) || availableGstins[0];
-                const activeGstinCode = activeGstinObj?.gstin || selectedGstin || selectedClient.gstin || "";
-                const stateCode = activeGstinCode.slice(0, 2);
-                const stateLabel = activeGstinObj?.stateName
-                  ? activeGstinObj.stateName.split(" ")[0]
-                  : "GSTIN";
-
-                return (
-                  <div className="relative hidden sm:block shrink-0">
+                {availableGstins.length > 1 && selectedClient && !isFirmWideView && (
+                  <div className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -270,26 +250,13 @@ export const TopNav: React.FC<TopNavProps> = ({
                         setIsProfileMenuOpen(false);
                         setIsGstinMenuOpen((o) => !o);
                       }}
-                      className="h-9 inline-flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-2.5 rounded-xl text-xs font-bold text-slate-700 transition shadow-2xs whitespace-nowrap"
-                      title={activeGstinCode ? `Active GSTIN: ${activeGstinCode}` : "Switch GSTIN"}
+                      className="h-6 px-2 rounded-lg text-[11px] font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 shadow-2xs hidden sm:inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                      title="Switch State GSTIN"
                     >
-                      <span className="font-mono text-[10px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
-                        {stateCode || "GST"}
-                      </span>
-                      <span className="text-slate-800 hidden md:inline">{stateLabel}</span>
-                      <span className="hidden 2xl:inline font-mono text-[11px] text-slate-500 font-semibold">
-                        {activeGstinCode}
-                      </span>
-                      {availableGstins.length > 1 && (
-                        <span className="text-[10px] font-bold text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded-full">
-                          {availableGstins.length}
-                        </span>
-                      )}
-                      {availableGstins.length > 1 && (
-                        <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-                      )}
+                      <span>{availableGstins.length} GSTINs</span>
+                      <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                     </button>
-                    {isGstinMenuOpen && availableGstins.length > 1 && (
+                    {isGstinMenuOpen && (
                       <>
                         <div
                           className="fixed inset-0 z-40"
@@ -322,8 +289,22 @@ export const TopNav: React.FC<TopNavProps> = ({
                       </>
                     )}
                   </div>
-                );
-              })()}
+                )}
+
+                {selectedClient && !isFirmWideView && (
+                  <>
+                    <span className="h-4 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => clearClientContext()}
+                      className="p-0.5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700 shrink-0"
+                      title="Clear client filter (Show All Clients)"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+              </div>
 
               {/* Financial Year Pill */}
               <div className="relative hidden sm:block shrink-0">

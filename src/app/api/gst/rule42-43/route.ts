@@ -6,7 +6,7 @@ import {
   Rule43CapitalGoodsItem,
   Rule42AnnualTrueUpInput,
 } from "@/lib/gst/rule42And43Engine";
-import { resolveFirmUuid, listWorkspaceRecords, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
+import { resolveFirmUuid, resolveEntityByGstin, listWorkspaceRecords, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
 
 export async function GET(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
@@ -87,30 +87,28 @@ export async function POST(req: NextRequest) {
     }
 
     if (clientGstin && body.persist !== false) {
-      try {
-        const firmId = await resolveFirmUuid(auth);
-        const idKey = `r42-${clientGstin}-${taxPeriod}`.replace(/\s+/g, "_");
-        const existingRecs = await listWorkspaceRecords<any>(firmId, "GST_RULE42_43");
-        const prev = existingRecs.find((r) => r.payload?.id === idKey)?.payload || {};
-        await upsertWorkspaceRecord({
-          firmId,
-          recordType: "GST_RULE42_43",
-          matchKey: "id",
-          matchValue: idKey,
-          payload: {
-            ...prev,
-            id: idKey,
-            clientGstin,
-            taxPeriod,
-            ...(mode === "RULE_42_MONTHLY" ? { rule42Inputs: body, rule42Result: result } : {}),
-            ...(mode === "RULE_43_CAPITAL_GOODS" ? { capitalAssets: body.capitalAssets || [], rule43Result: result } : {}),
-            ...(mode === "RULE_42_ANNUAL_TRUE_UP" ? { annualTrueUpInputs: body, annualTrueUpResult: result } : {}),
-            updatedAt: new Date().toISOString(),
-          },
-        });
-      } catch (err) {
-        console.warn("Could not persist Rule 42/43 workpaper:", err);
-      }
+      const firmId = await resolveFirmUuid(auth);
+      const resolvedEnt = await resolveEntityByGstin(firmId, clientGstin);
+      const idKey = `r42-${clientGstin}-${taxPeriod}`.replace(/\s+/g, "_");
+      const existingRecs = await listWorkspaceRecords<any>(firmId, "GST_RULE42_43");
+      const prev = existingRecs.find((r) => r.payload?.id === idKey)?.payload || {};
+      await upsertWorkspaceRecord({
+        firmId,
+        entityId: resolvedEnt?.id || null,
+        recordType: "GST_RULE42_43",
+        matchKey: "id",
+        matchValue: idKey,
+        payload: {
+          ...prev,
+          id: idKey,
+          clientGstin,
+          taxPeriod,
+          ...(mode === "RULE_42_MONTHLY" ? { rule42Inputs: body, rule42Result: result } : {}),
+          ...(mode === "RULE_43_CAPITAL_GOODS" ? { capitalAssets: body.capitalAssets || [], rule43Result: result } : {}),
+          ...(mode === "RULE_42_ANNUAL_TRUE_UP" ? { annualTrueUpInputs: body, annualTrueUpResult: result } : {}),
+          updatedAt: new Date().toISOString(),
+        },
+      });
     }
 
     return NextResponse.json({ success: true, result });

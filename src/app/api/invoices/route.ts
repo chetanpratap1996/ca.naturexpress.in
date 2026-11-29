@@ -256,8 +256,14 @@ export async function POST(req: NextRequest) {
     const firmGstin = typeof body.firmGstin === "string" && body.firmGstin.trim() ? body.firmGstin.trim() : null;
     const parentInvoiceId = typeof body.parentInvoiceId === "string" && UUID_REGEX.test(body.parentInvoiceId) ? body.parentInvoiceId : null;
 
-    const taxable = Number(body.taxableAmount) || Math.round((amount - pureAgentAmount) / 1.18);
-    const gst = Number(body.gstAmount) ?? Math.max(0, amount - pureAgentAmount - taxable);
+    const taxable =
+      body.taxableAmount !== undefined && body.taxableAmount !== null && Number.isFinite(Number(body.taxableAmount))
+        ? Number(body.taxableAmount)
+        : Math.round((amount - pureAgentAmount) / 1.18);
+    const gst =
+      body.gstAmount !== undefined && body.gstAmount !== null && Number.isFinite(Number(body.gstAmount))
+        ? Number(body.gstAmount)
+        : Math.max(0, amount - pureAgentAmount - taxable);
     const invoiceNo =
       typeof body.invoiceNo === "string" && body.invoiceNo.trim()
         ? body.invoiceNo.trim()

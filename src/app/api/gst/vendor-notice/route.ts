@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
 import { VendorNoticeGenerator, VendorNoticeParams } from "@/lib/gst/vendorNoticeGenerator";
 import { getPostgresPool } from "@/lib/server/postgres";
-import { resolveFirmUuid, upsertWorkspaceRecord, appendPgAuditLog } from "@/lib/server/pgHelpers";
+import { resolveFirmUuid, resolveEntityByGstin, upsertWorkspaceRecord, appendPgAuditLog } from "@/lib/server/pgHelpers";
 
 export async function POST(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
@@ -23,14 +23,10 @@ export async function POST(req: NextRequest) {
 
     const notice = VendorNoticeGenerator.generateNotice(body);
 
-    try {
-      const firmId = await resolveFirmUuid(auth);
-      const pool = getPostgresPool();
-      const { rows: entRows } = await pool.query(
-        "SELECT id, entity_name FROM public.client_entities WHERE firm_id = $1 AND UPPER(gstin) = UPPER($2) LIMIT 1",
-        [firmId, body.buyerGstin]
-      );
-      const entityId = entRows[0]?.id || null;
+    const firmId = await resolveFirmUuid(auth);
+    const pool = getPostgresPool();
+      const resolvedEnt = await resolveEntityByGstin(firmId, body.buyerGstin);
+      const entityId = resolvedEnt?.id || null;
       const totalDisputedItc = body.invoices.reduce((acc, inv) => acc + (inv.totalTax || 0), 0);
 
       if (entityId) {
@@ -79,9 +75,6 @@ export async function POST(req: NextRequest) {
         details: `Generated statutory vendor notice ${notice.noticeRef} for ${body.vendorTradeName} (${body.vendorGstin}) covering ${body.invoices.length} invoice(s) (₹${totalDisputedItc.toLocaleString("en-IN")}).`,
         category: "COMPLIANCE",
       });
-    } catch (e) {
-      console.warn("Could not archive vendor notice:", e);
-    }
 
     return NextResponse.json({ success: true, notice });
   } catch (error: any) {

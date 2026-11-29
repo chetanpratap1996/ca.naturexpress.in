@@ -3,6 +3,8 @@
 // Income Tax Act, 1961, Finance (No. 2) Act, 2024 & CBDT Rules
 // ============================================================================
 
+import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
+
 export type TaxpayerCategory = "INDIVIDUAL" | "SENIOR" | "SUPER_SENIOR";
 export type AssessmentYear = "AY 2026-27" | "AY 2025-26" | "AY 2024-25";
 export type PresumptiveScheme = "44AD_DIGITAL" | "44AD_CASH" | "44ADA";
@@ -249,13 +251,14 @@ export class DualRegimeOptimizer {
       slabTax = (taxableOrdinaryIncome - 300000) * 0.05;
     }
 
-    // Section 87A Full Rebate up to ₹7,00,000 + Marginal Relief
+    // Section 87A Full Rebate up to ₹7,00,000 total income (slab tax only, never against Sec 112A LTCG) + Marginal Relief
+    const totalIncomeFor87A = taxableOrdinaryIncome + params.stcg111A + params.ltcg112A + params.otherLtcg112;
     let rebate87A = 0;
-    if (taxableOrdinaryIncome <= 700000) {
+    if (totalIncomeFor87A <= 700000) {
       rebate87A = slabTax;
-    } else if (taxableOrdinaryIncome <= 727770) {
-      // Marginal relief: Tax payable cannot exceed excess of income over ₹7,00,000
-      const excessIncome = taxableOrdinaryIncome - 700000;
+    } else if (totalIncomeFor87A <= 727770) {
+      // Marginal relief: Tax payable on ordinary income cannot exceed excess of total income over ₹7,00,000
+      const excessIncome = totalIncomeFor87A - 700000;
       if (slabTax > excessIncome) {
         rebate87A = slabTax - excessIncome;
       }
@@ -506,10 +509,10 @@ export class DualRegimeOptimizer {
         netTaxPayableOrRefund: active.netTaxDueOrRefund
       },
       statutoryAuditorVerification: {
-        verifiedByFirm: "M/s AGGARWAL SHUKLA & CO.",
-        frn: "014285C",
-        partnerMembershipNo: "054891",
-        engineAccuracyGuarantee: "1000% Statutory and Mathematical Fidelity"
+        verifiedByFirm: DEFAULT_FIRM_BRANDING.firmName,
+        frn: DEFAULT_FIRM_BRANDING.frn,
+        partnerMembershipNo: "FCA-PARTNER",
+        engineAccuracyGuarantee: "100% Statutory and Mathematical Fidelity"
       }
     };
   }

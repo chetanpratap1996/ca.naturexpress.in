@@ -182,6 +182,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       setPage(1);
       setViewMode("list");
       setTimeout(() => inputRef.current?.focus(), 40);
+    } else {
+      setServerClients(null);
     }
   }, [isOpen, initialCategory]);
 
@@ -224,14 +226,31 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const q = query.toLowerCase().trim();
 
   const matchedClients = useMemo(() => {
-    const source = serverClients !== null ? serverClients : clients;
+    const source = serverClients !== null
+      ? serverClients.map((sc) => {
+          if (sc.gstinRecords && sc.gstinRecords.length > 0) return sc;
+          const localMatch = clients.find((c) => c.id === sc.id);
+          return localMatch?.gstinRecords?.length
+            ? { ...sc, gstinRecords: localMatch.gstinRecords }
+            : sc;
+        })
+      : clients;
     const filteredByType =
       clientTypeFilter === "ALL" ? source : source.filter((c) => c.type === clientTypeFilter);
     if (!q) return filteredByType.slice(0, activeCategory === "CLIENTS" ? 12 : 6);
     if (serverClients !== null) return filteredByType;
     return filteredByType.filter((c) =>
-      [c.name, c.pan, c.gstin, c.groupName, c.partnerInCharge, c.type, c.primaryContact?.name, c.primaryContact?.phone]
-        .some((v) => v?.toLowerCase().includes(q))
+      [
+        c.name,
+        c.pan,
+        c.gstin,
+        ...(c.gstinRecords?.map((g) => g.gstin) || []),
+        c.groupName,
+        c.partnerInCharge,
+        c.type,
+        c.primaryContact?.name,
+        c.primaryContact?.phone,
+      ].some((v) => v?.toLowerCase().includes(q))
     );
   }, [serverClients, clients, clientTypeFilter, q, activeCategory]);
 

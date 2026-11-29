@@ -166,6 +166,8 @@ export async function PATCH(req: NextRequest) {
             n.recipientRole === "ALL" ||
             (n.recipientRole === "CLIENT" && !n.recipientEntityId);
           if (!belongs) continue;
+        } else if (auth.role === "ARTICLE" || auth.role === "TEAM") {
+          if (n.recipientRole === "PARTNER" || n.recipientRole === "CLIENT") continue;
         }
         if (!n.isRead) {
           await upsertWorkspaceRecord({

@@ -315,13 +315,14 @@ export function useTaxoData(isSandbox: boolean = false) {
       if (!res.ok || !json.success) {
         setTasks(previous);
         toast.error("Task Update Rejected", json.error || `HTTP ${res.status}`);
-        return;
+        throw new Error(json.error || `HTTP ${res.status}`);
       }
       refreshData();
     } catch (err) {
       setTasks(previous);
       console.error("Failed to update task", err);
-      toast.error("Task Update Failed", "Network error updating task.");
+      toast.error("Task Update Failed", err instanceof Error ? err.message : "Network error updating task.");
+      throw err;
     }
   };
 
@@ -688,6 +689,7 @@ export function useTaxoData(isSandbox: boolean = false) {
         type: clientData.type || "PVT_LTD",
         pan: clientData.pan || "AAACA1294F",
         gstin: clientData.gstin,
+        gstinRecords: Array.isArray(clientData.gstinRecords) ? clientData.gstinRecords : undefined,
         gstFilingFrequency: clientData.gstFilingFrequency,
         onboardingMode: clientData.onboardingMode,
         onboardingChecklist: clientData.onboardingChecklist,

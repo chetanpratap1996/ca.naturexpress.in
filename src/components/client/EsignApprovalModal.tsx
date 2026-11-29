@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { toast } from "@/components/shared/ToastNotification";
 import { 
   X, 
   CheckCircle2, 
@@ -49,7 +50,7 @@ export const EsignApprovalModal: React.FC<EsignApprovalModalProps> = ({
 
   const handleVerifyOtp = () => {
     if (otpInput.length < 4) {
-      alert("Please enter the 6-digit Aadhaar OTP");
+      toast.warning("OTP Required", "Please enter the 6-digit Aadhaar OTP.");
       return;
     }
     setIsVerifying(true);
@@ -62,7 +63,12 @@ export const EsignApprovalModal: React.FC<EsignApprovalModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="bg-white border border-slate-200 rounded-3xl max-w-xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">

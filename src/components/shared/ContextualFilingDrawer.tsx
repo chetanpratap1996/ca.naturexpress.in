@@ -33,6 +33,7 @@ import {
 import { Gstr1Engine } from "@/lib/gst/gstr1Engine";
 import {
   canonicalizeReturnKind,
+  computeSec47LateFee,
   extractGstinFromTitle,
   periodSortKey,
   taskMatchesGstin,
@@ -101,16 +102,14 @@ export const ContextualFilingDrawer: React.FC<ContextualFilingDrawerProps> = ({
   // Auto-calculate statutory late fee u/s 47 & days late if past due date
   const { daysLate, autoLateFee } = useMemo(() => {
     if (!isGstTask || !task?.dueDate) return { daysLate: 0, autoLateFee: 0 };
-    const due = new Date(task.dueDate);
-    const fil = new Date(filingDateInput || new Date().toISOString().split("T")[0]);
-    if (isNaN(due.getTime()) || isNaN(fil.getTime()) || fil <= due) return { daysLate: 0, autoLateFee: 0 };
-    const dLate = Math.ceil((fil.getTime() - due.getTime()) / 86400000);
-    const perDay = isNilReturn ? 20 : 50; // ₹10 CGST + ₹10 SGST for Nil; ₹25 + ₹25 normal
+    const refStr = filingDateInput || new Date().toISOString().split("T")[0];
+    const refDate = new Date(`${refStr}T12:00:00`);
+    const fee = computeSec47LateFee(task.dueDate, refDate, isNilReturn, client?.turnoverCr);
     return {
-      daysLate: dLate,
-      autoLateFee: Math.min(isNilReturn ? 500 : 10000, dLate * perDay),
+      daysLate: fee.daysLate,
+      autoLateFee: fee.lateFee,
     };
-  }, [isGstTask, task?.dueDate, filingDateInput, isNilReturn]);
+  }, [isGstTask, task?.dueDate, filingDateInput, isNilReturn, client?.turnoverCr]);
 
   // Initialize from task & fetch saved 2B Net ITC 4(C)
   useEffect(() => {

@@ -237,18 +237,24 @@ export const StatutoryCalendar: React.FC<StatutoryCalendarProps> = ({
       console.warn("Single chase notification failed:", e);
     }
 
-    openWhatsAppPreset("919820044101", "DOC_CHASE", {
-      clientName: task.entityName,
-      serviceName: task.title,
-      period: task.period,
-      deadline: formatDate(task.dueDate),
-      missingDocs: task.missingDocumentsList || ["Pending financial statements and vouchers"],
-    });
+    const matchedClient = clients.find((c) => c.id === task.entityId);
+    const clientPhone = matchedClient?.primaryContact?.phone?.trim();
+    if (!clientPhone) {
+      toast.warning("Phone Missing", `No mobile number recorded for ${task.entityName} in Client Master.`);
+    } else {
+      openWhatsAppPreset(clientPhone, "DOC_CHASE", {
+        clientName: task.entityName,
+        serviceName: task.title,
+        period: task.period,
+        deadline: formatDate(task.dueDate),
+        missingDocs: task.missingDocumentsList || ["Pending financial statements and vouchers"],
+      });
+    }
 
     setActiveNudgeToast({
       entity: task.entityName,
       task: task.title,
-      link: "https://ca.naturexpress.in/",
+      link: typeof window !== "undefined" ? window.location.origin : "",
     });
     toast.info(
       "WhatsApp Reminder Dispatched",
@@ -1120,7 +1126,13 @@ export const StatutoryCalendar: React.FC<StatutoryCalendarProps> = ({
               </button>
               <button
                 onClick={() => {
-                  openWhatsAppPreset("919820044101", "DOC_CHASE", {
+                  const matchedClient = clients.find((c) => c.id === viewAckModalTask.entityId);
+                  const clientPhone = matchedClient?.primaryContact?.phone?.trim();
+                  if (!clientPhone) {
+                    toast.warning("Phone Missing", `No mobile number recorded for ${viewAckModalTask.entityName} in Client Master.`);
+                    return;
+                  }
+                  openWhatsAppPreset(clientPhone, "DOC_CHASE", {
                     clientName: viewAckModalTask.entityName,
                     serviceName: viewAckModalTask.title,
                     period: viewAckModalTask.period,

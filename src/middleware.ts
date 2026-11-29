@@ -21,10 +21,12 @@ export async function middleware(request: NextRequest) {
     pathname === "/api/health" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/auth/logout" ||
+    pathname === "/api/auth/register" ||
     (pathname === "/api/growth/consultation" && request.method === "POST") ||
     pathname.startsWith("/api/cron/") ||
     pathname === "/api/growth/cron" ||
-    pathname === "/api/whatsapp/webhook";
+    pathname === "/api/whatsapp/webhook" ||
+    pathname === "/api/gst/vendor-webhook";
 
   if (pathname.startsWith("/api/") && !isPublicApi) {
     const auth = await authenticateServerRequest(request);
@@ -67,6 +69,7 @@ export async function middleware(request: NextRequest) {
       "/api/whatsapp/parser",
       "/api/growth",
       "/api/gst",
+      "/api/litigation",
       "/api/itr",
       "/api/tax-audit",
       "/api/tds",

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { useDismissible } from "@/lib/hooks/useDismissible";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { BtLogo } from "@/components/shared/BtLogo";
@@ -108,6 +109,12 @@ export const TopNav: React.FC<TopNavProps> = ({
   } = useClientContext();
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+  useDismissible({
+    isOpen: isProfileMenuOpen,
+    onClose: () => setIsProfileMenuOpen(false),
+    containerRef: profileMenuRef,
+  });
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isFyMenuOpen, setIsFyMenuOpen] = useState(false);
   const [isGstinMenuOpen, setIsGstinMenuOpen] = useState(false);
@@ -434,7 +441,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             </button>
 
             {/* User Profile Avatar & Dropdown */}
-            <div className="relative shrink-0">
+            <div className="relative shrink-0" ref={profileMenuRef}>
               <button
                 type="button"
                 id="profile-dropdown-btn"

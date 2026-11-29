@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
+import { useDismissible } from "@/lib/hooks/useDismissible";
 import {
   ClientEntity,
   ClientGroup,
@@ -101,6 +102,7 @@ export const ClientMasterModal: React.FC<ClientMasterModalProps> = ({
   onSelectClient,
 }) => {
   const [activeTab, setActiveTab] = useState<"directory" | "credentials" | "bulk" | "add">(initialTab || "directory");
+  useDismissible({ isOpen, onClose });
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedGroupFilter, setSelectedGroupFilter] = useState("ALL");
   const [selectedTypeFilter, setSelectedTypeFilter] = useState("ALL");
@@ -983,15 +985,41 @@ export const ClientMasterModal: React.FC<ClientMasterModalProps> = ({
       return;
     }
 
+    const existingRecords = Array.isArray(editingClient.gstinRecords) ? [...editingClient.gstinRecords] : [];
+    const recordFreq: "MONTHLY" | "QRMP" = editGstFreq === "QRMP" ? "QRMP" : "MONTHLY";
+    const recordRegType = editGstFreq === "COMPOSITION" ? ("COMPOSITION" as const) : ("REGULAR" as const);
+    const nextGstinRecords = cleanEditGstin
+      ? existingRecords.some((g) => g.gstin === cleanEditGstin)
+        ? existingRecords.map((g) =>
+            g.gstin === cleanEditGstin
+              ? { ...g, filingFrequency: recordFreq, registrationType: editGstFreq === "COMPOSITION" ? "COMPOSITION" as const : g.registrationType }
+              : g
+          )
+        : [
+            {
+              gstin: cleanEditGstin,
+              stateCode: cleanEditGstin.slice(0, 2),
+              stateName: "",
+              tradeName: editEntityName.trim(),
+              registrationType: recordRegType,
+              filingFrequency: recordFreq,
+              status: "ACTIVE" as const,
+            },
+            ...existingRecords.filter((g) => g.gstin !== editingClient.gstin),
+          ]
+      : existingRecords;
+    const effectivePrimaryGstin = cleanEditGstin || nextGstinRecords[0]?.gstin || undefined;
+
     const parsedEditTurnover = parseFloat(editTurnoverCr);
     setIsUpdatingClient(true);
     const updatedData: Partial<ClientEntity> = {
       name: editEntityName.trim(),
       pan: cleanEditPan,
-      gstin: cleanEditGstin || undefined,
+      gstin: effectivePrimaryGstin,
+      gstinRecords: nextGstinRecords.length > 0 ? nextGstinRecords : undefined,
       cin: editCin.trim().toUpperCase() || undefined,
       tan: editTan.trim().toUpperCase() || undefined,
-      gstFilingFrequency: cleanEditGstin ? editGstFreq : "UNREGISTERED",
+      gstFilingFrequency: effectivePrimaryGstin ? editGstFreq : "UNREGISTERED",
       onboardingMode: editOnboardingMode,
       serviceScope: editServiceScope,
       type: editType,
@@ -1058,7 +1086,12 @@ export const ClientMasterModal: React.FC<ClientMasterModalProps> = ({
   const dynamicPinPreview = rawCleanPhone.length >= 4 ? rawCleanPhone.slice(-4) : "—";
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 selection:bg-red-500 selection:text-white">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 selection:bg-red-500 selection:text-white"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="bg-white rounded-3xl max-w-5xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 space-y-4 relative max-h-[92vh] overflow-y-auto animate-in zoom-in-95">
         
         {/* Top Close Button (Cleanly isolated) */}

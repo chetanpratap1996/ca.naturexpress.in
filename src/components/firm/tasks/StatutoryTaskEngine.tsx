@@ -5,6 +5,7 @@ import { ComplianceTask, WorkflowStatus, ClientEntity, ClientGroup } from "@/lib
 import { STATUTORY_DEADLINES_MASTER, StatutoryDeadlineDefinition } from "@/lib/statutoryDueDates/master";
 import { StatutoryPenaltyEngine } from "@/lib/statutoryDueDates/penaltyEngine";
 import { generateAnnualComplianceSchedule } from "@/lib/statutoryDueDates/generator";
+import { canonicalizeReturnKind } from "@/lib/gst/gstComplianceEngine";
 import { WorkloadMatrix } from "./WorkloadMatrix";
 import { formatDate, formatCurrencyINR } from "@/lib/utils";
 import { openWhatsAppPreset } from "@/lib/whatsapp";
@@ -191,7 +192,19 @@ export const StatutoryTaskEngine: React.FC<StatutoryTaskEngineProps> = ({
         const generated = generateAnnualComplianceSchedule(client, 2026);
         for (const genTask of generated) {
           // Avoid creating if duplicate ID exists
-          const exists = tasks.some((t) => t.id === genTask.id);
+          // Avoid creating if duplicate ID or equivalent obligation already exists
+          const genKind = genTask.category === "GST" ? canonicalizeReturnKind(genTask.title) : null;
+          const exists = tasks.some(
+            (t) =>
+              t.id === genTask.id ||
+              (t.entityId === genTask.entityId &&
+                t.category === genTask.category &&
+                (t.period || "").trim().toLowerCase() === (genTask.period || "").trim().toLowerCase() &&
+                (genTask.category !== "GST"
+                  ? t.title.trim().toLowerCase() === genTask.title.trim().toLowerCase()
+                  : canonicalizeReturnKind(t.title) === genKind &&
+                    (!genTask.gstin || !t.gstin || t.gstin.toUpperCase() === genTask.gstin.toUpperCase())))
+          );
           if (!exists) {
             if (onAddTask) {
               onAddTask(genTask);
@@ -215,7 +228,13 @@ export const StatutoryTaskEngine: React.FC<StatutoryTaskEngineProps> = ({
   // WhatsApp Document Chasing Nudge
   const handleWhatsAppNudge = (task: ComplianceTask) => {
     const missingDocs = task.missingDocumentsList || ["Statutory bank statements & purchase ledgers"];
-    openWhatsAppPreset("919820044101", "DOC_CHASE", {
+    const matchedClient = clients.find((c) => c.id === task.entityId);
+    const clientPhone = matchedClient?.primaryContact?.phone?.trim();
+    if (!clientPhone) {
+      toast.warning("Phone Missing", `No mobile number recorded for ${task.entityName} in Client Master.`);
+      return;
+    }
+    openWhatsAppPreset(clientPhone, "DOC_CHASE", {
       clientName: task.entityName,
       serviceName: task.title,
       period: task.period,

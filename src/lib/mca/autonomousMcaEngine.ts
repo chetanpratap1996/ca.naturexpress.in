@@ -240,7 +240,8 @@ export function resolveMcaException(
   // Check remaining unresolved exceptions
   const pendingDpt3 = updatedDpt3.filter((i) => !i.directorDeclarationObtained).length;
   const pendingDirectors = updatedDirectors.filter((d) => d.kycStatus !== "KYC_VERIFIED").length;
-  const remaining = pendingDpt3 + pendingDirectors;
+  const pendingMsme1 = updatedMsme1.filter((m) => m.status !== "REPORTED_MSME1").length;
+  const remaining = pendingDpt3 + pendingDirectors + pendingMsme1;
   const isNowClean = remaining === 0;
 
   const updatedLog = [

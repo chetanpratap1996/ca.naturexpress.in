@@ -8,6 +8,7 @@ import {
   upsertWorkspaceRecord,
 } from "@/lib/server/pgHelpers";
 import { BankAccountRecordItem, PortalCredential, PortalType } from "@/lib/types";
+import { encryptSecretValue } from "@/lib/security/vaultCrypto";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
         portalName: `${portalType.replace(/_/g, " ")} Portal`,
         loginUrl: getPortalLoginUrl(portalType),
         username,
-        password,
+        password: encryptSecretValue(password),
         secondaryIdentifier: entity.pan,
         registeredMobile: body.registeredMobile || entity.primary_contact_phone || undefined,
         lastVerifiedAt: ts,

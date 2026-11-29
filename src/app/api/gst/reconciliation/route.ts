@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import {
   RecoMatcher,
   Gstr2bInvoice,
@@ -11,6 +12,7 @@ import { ItcClassifier } from "@/lib/gst/itcClassifier";
 import { getPostgresPool } from "@/lib/server/postgres";
 import {
   resolveFirmUuid,
+  resolveEntityByGstin,
   appendPgAuditLog,
   listWorkspaceRecords,
   upsertWorkspaceRecord,
@@ -47,6 +49,8 @@ function runFullClassificationAndSummary(
 export async function GET(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
   if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "gst");
+  if (toolError) return toolError;
 
   try {
     const { searchParams } = new URL(req.url);
@@ -122,6 +126,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
   if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "gst");
+  if (toolError) return toolError;
 
   try {
     const body = await req.json();
@@ -148,14 +154,8 @@ export async function POST(req: NextRequest) {
     });
     const report = runFullClassificationAndSummary(rawReport, overrides);
 
-    try {
       const firmId = await resolveFirmUuid(auth);
-      const pool = getPostgresPool();
-      const { rows: entRows } = await pool.query(
-        "SELECT id, entity_name FROM public.client_entities WHERE firm_id = $1 AND UPPER(gstin) = UPPER($2) LIMIT 1",
-        [firmId, cleanGstin]
-      );
-      const entity = entRows[0];
+      const entity = await resolveEntityByGstin(firmId, cleanGstin);
       const entityId = entity?.id || null;
       const clientName = entity?.entity_name || `GSTIN ${cleanGstin}`;
 
@@ -238,9 +238,6 @@ export async function POST(req: NextRequest) {
       });
 
       executePostgresAutopilotSweep(firmId, "GSTR-2B Reconciliation").catch(() => null);
-    } catch (saveErr) {
-      console.warn("Could not persist GST reconciliation to Postgres:", saveErr);
-    }
 
     return NextResponse.json({
       success: true,
@@ -258,6 +255,8 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
   if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "gst");
+  if (toolError) return toolError;
 
   try {
     const body = await req.json();

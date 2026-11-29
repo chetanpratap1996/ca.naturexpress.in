@@ -192,23 +192,38 @@ export function getStatutoryGstDueDate(
 }
 
 /**
- * Computes Sec 47 late fee estimate as of referenceDate.
+ * Computes Sec 47 late fee estimate as of referenceDate, respecting
+ * Notification No. 19/2021-CT turnover-based caps.
  */
 export function computeSec47LateFee(
   dueDateIso: string,
   referenceDate: Date = new Date(),
-  isNil: boolean = false
+  isNil: boolean = false,
+  turnoverCr?: number
 ): { daysLate: number; lateFee: number; dailyRate: number } {
   if (!dueDateIso) return { daysLate: 0, lateFee: 0, dailyRate: 0 };
-  const due = new Date(`${dueDateIso}T23:59:59`);
-  const diffMs = referenceDate.getTime() - due.getTime();
-  if (isNaN(diffMs) || diffMs <= 0) {
+  const dueParts = dueDateIso.split("-").map(Number);
+  if (dueParts.length !== 3 || dueParts.some(Number.isNaN)) {
     return { daysLate: 0, lateFee: 0, dailyRate: 0 };
   }
-  const daysLate = Math.floor(diffMs / 86400000);
-  if (daysLate <= 0) return { daysLate: 0, lateFee: 0, dailyRate: 0 };
+  const dueMidnight = Date.UTC(dueParts[0], dueParts[1] - 1, dueParts[2]);
+  const refMidnight = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const daysLate = Math.floor((refMidnight - dueMidnight) / 86400000);
+  if (!Number.isFinite(daysLate) || daysLate <= 0) {
+    return { daysLate: 0, lateFee: 0, dailyRate: 0 };
+  }
   const dailyRate = isNil ? 20 : 50;
-  const maxCap = isNil ? 500 : 10000;
+  let maxCap = 10000;
+  if (isNil) {
+    maxCap = 500;
+  } else if (typeof turnoverCr === "number" && turnoverCr >= 0) {
+    if (turnoverCr <= 1.5) maxCap = 2000;
+    else if (turnoverCr <= 5) maxCap = 5000;
+  }
   return {
     daysLate,
     lateFee: Math.min(daysLate * dailyRate, maxCap),

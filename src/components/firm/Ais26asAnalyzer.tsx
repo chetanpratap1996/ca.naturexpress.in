@@ -191,9 +191,9 @@ export const Ais26asAnalyzer: React.FC<Ais26asAnalyzerProps> = ({ clients = [] }
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            pan: res.pan || currentEntity?.pan || "ABFPS1234E",
-            assessmentYear: res.assessmentYear || "AY 2026-27",
-            financialYear: res.financialYear || "FY 2025-26",
+            pan: res.pan || currentEntity?.pan || "",
+            assessmentYear: res.assessmentYear || (selectedAy ? `AY ${selectedAy}` : "AY 2026-27"),
+            financialYear: res.financialYear || (selectedFy ? `FY ${selectedFy}` : "FY 2025-26"),
             isSeniorCitizen: false,
             aisRecords: res.records,
             booksItems: activeProfile.booksLedgers,

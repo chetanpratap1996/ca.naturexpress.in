@@ -58,7 +58,7 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
   onNavigateToDrafter,
   onDraftNoticeReply
 }) => {
-  const { selectedClient, isFirmWideView } = useClientContext();
+  const { selectedClient, selectedGstin, isFirmWideView } = useClientContext();
   const [notices, setNotices] = useState<NoticeRecord[]>(initialNotices);
   const [selectedNotice, setSelectedNotice] = useState<NoticeRecord | null>(initialNotices[0] || null);
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
@@ -1075,7 +1075,7 @@ export const NoticeCenter: React.FC<NoticeCenterProps> = ({
         clientId={selectedClient && !isFirmWideView ? selectedClient.id : clients?.[0]?.id}
         clientName={selectedClient && !isFirmWideView ? (selectedClient.tradeName || selectedClient.name) : undefined}
         clientPan={selectedClient && !isFirmWideView ? selectedClient.pan : undefined}
-        clientGstin={selectedClient && !isFirmWideView ? selectedClient.gstin : undefined}
+        clientGstin={selectedClient && !isFirmWideView ? (selectedGstin || selectedClient.gstin || selectedClient.gstinRecords?.[0]?.gstin) : undefined}
         onApplyNoticeData={() => {
           setIsUploadModalOpen(false);
           if (onNoticeUpdated) onNoticeUpdated();

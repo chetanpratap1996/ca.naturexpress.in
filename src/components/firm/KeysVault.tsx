@@ -1057,8 +1057,9 @@ export const KeysVault: React.FC<KeysVaultProps> = ({
                           <span>Class 3 Renewal Required</span>
                           <button
                             onClick={() =>
-                              alert(
-                                `Generated Class 3 DSC renewal fee invoice (₹2,500) and dispatched WhatsApp alert to ${token.holderName}`
+                              toast.success(
+                                "DSC Renewal Notice",
+                                `Class 3 DSC renewal fee reminder (₹2,500) queued for ${token.holderName}.`
                               )
                             }
                             className="text-btred-logo underline cursor-pointer hover:text-btred-700 font-black"

@@ -15,6 +15,11 @@ export async function GET(req: NextRequest) {
     const entityId = searchParams.get("entityId") || "";
     const documentId = searchParams.get("documentId") || "";
 
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if ((entityId && !UUID_RE.test(entityId)) || (documentId && !UUID_RE.test(documentId))) {
+      return NextResponse.json({ success: false, error: "Invalid ID format." }, { status: 400 });
+    }
+
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
 

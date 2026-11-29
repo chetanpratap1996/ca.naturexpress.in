@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { toast } from '@/components/shared/ToastNotification';
 import { 
   Cpu, 
   Sparkles, 
@@ -492,7 +493,7 @@ export default function AutonomousPracticeOrchestratorWorkbench() {
               {copiedBrief ? 'Copied!' : 'Copy WhatsApp Text'}
             </button>
             <button
-              onClick={() => alert('WhatsApp briefing dispatched successfully to Partner mobile!')}
+              onClick={() => toast.success("Briefing Dispatched", "WhatsApp briefing dispatched to Partner mobile.")}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm"
             >
               <Send className="w-3.5 h-3.5" />

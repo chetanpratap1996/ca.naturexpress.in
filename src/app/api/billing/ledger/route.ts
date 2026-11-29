@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateServerRequest } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import { resolveFirmUuid } from "@/lib/server/pgHelpers";
 import { ensureBillingSchema } from "@/lib/server/billingSchema";
@@ -11,6 +12,10 @@ export async function GET(request: NextRequest) {
     const auth = await authenticateServerRequest(request);
     if (!auth.isAuthenticated || !auth.role) {
       return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
+    }
+    if (auth.role !== "CLIENT") {
+      const toolError = await enforceToolAccess(auth, "billing-wip");
+      if (toolError) return toolError;
     }
 
     const firmId = await resolveFirmUuid(auth);
@@ -182,6 +187,13 @@ export async function POST(request: NextRequest) {
     }
     const inv = invRes.rows[0];
     const alloc = allocRes.rows[0];
+
+    if (alloc.status !== "SUSPENSE") {
+      return NextResponse.json(
+        { success: false, error: "This suspense credit has already been applied." },
+        { status: 409 }
+      );
+    }
 
     await pool.query(
       `UPDATE public.payment_allocations SET entity_id = $1, invoice_id = $2, status = 'APPLIED' WHERE id = $3`,

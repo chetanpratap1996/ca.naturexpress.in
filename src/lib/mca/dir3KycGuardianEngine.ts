@@ -57,16 +57,16 @@ export class Dir3KycGuardianEngine {
       const diffDays = Math.ceil((deadline.getTime() - asOf.getTime()) / (1000 * 3600 * 24));
       d.daysUntilExpiry = diffDays;
 
-      if (asOf > deadline && d.kycStatus !== 'COMPLIANT_ACTIVE') {
+      if (d.kycStatus === 'COMPLIANT_ACTIVE') {
+        d.isDeactivated = false;
+        d.lateFeeExposureInr = 0;
+        active++;
+      } else if (asOf > deadline || d.kycStatus === 'DEACTIVATED_NON_FILING') {
         d.kycStatus = 'DEACTIVATED_NON_FILING';
         d.isDeactivated = true;
         d.lateFeeExposureInr = 5000;
         deact++;
         feeSum += 5000;
-      } else if (d.kycStatus === 'COMPLIANT_ACTIVE') {
-        d.isDeactivated = false;
-        d.lateFeeExposureInr = 0;
-        active++;
       } else {
         d.kycStatus = 'DUE_FOR_RENEWAL';
         d.isDeactivated = false;

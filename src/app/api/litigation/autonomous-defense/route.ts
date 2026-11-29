@@ -18,8 +18,11 @@ import { NoticeRecord } from "@/lib/types";
 export async function GET(request: NextRequest) {
   try {
     const auth = await authenticateServerRequest(request);
-    if (!auth.isAuthenticated) {
-      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    if (!auth.isAuthenticated || !["PARTNER", "ARTICLE", "TEAM"].includes(auth.role || "")) {
+      return NextResponse.json(
+        { success: false, error: "Firm staff authorization required" },
+        { status: auth.isAuthenticated ? 403 : 401 }
+      );
     }
 
     const { searchParams } = new URL(request.url);
@@ -67,8 +70,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const auth = await authenticateServerRequest(request);
-    if (!auth.isAuthenticated) {
-      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    if (!auth.isAuthenticated || !["PARTNER", "ARTICLE", "TEAM"].includes(auth.role || "")) {
+      return NextResponse.json(
+        { success: false, error: "Firm staff authorization required" },
+        { status: auth.isAuthenticated ? 403 : 401 }
+      );
     }
 
     const body = await request.json();
@@ -272,6 +278,9 @@ export async function POST(request: NextRequest) {
 
     // 2. APPROVE DEFENSE
     if (action === "APPROVE_DEFENSE") {
+      if (auth.role !== "PARTNER") {
+        return NextResponse.json({ success: false, error: "Only a CA Partner can approve legal defense briefs." }, { status: 403 });
+      }
       const docketIndex = db.noticeDockets.findIndex((d) => d.id === docketId);
       if (docketIndex === -1) {
         return NextResponse.json({ success: false, error: "Notice docket not found" }, { status: 404 });

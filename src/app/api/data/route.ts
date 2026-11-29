@@ -3,6 +3,8 @@ import { authenticateServerRequest } from "@/lib/auth/serverAuth";
 import { getPostgresPool } from "@/lib/server/postgres";
 import { resolveFirmUuid, listWorkspaceRecords } from "@/lib/server/pgHelpers";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
+import { extractGstinFromTitle } from "@/lib/gst/gstComplianceEngine";
+import { maskSecretValue } from "@/lib/security/vaultCrypto";
 import { NotificationItem, PayToReleaseConfig, PortalCredential } from "@/lib/types";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -186,7 +188,7 @@ export async function GET(request: NextRequest) {
           arnNumber: t.arn_number || undefined,
           officialUdin: t.official_udin || undefined,
           filingDate: t.filing_date ? new Date(t.filing_date).toISOString().split("T")[0] : undefined,
-          gstin: meta?.gstin || ent?.gstin || undefined,
+          gstin: meta?.gstin || extractGstinFromTitle(t.title) || ent?.gstin || undefined,
           challanCin: meta?.challanCin || undefined,
           taxPayableAmount: meta?.taxPayableAmount !== undefined ? Number(meta.taxPayableAmount) : undefined,
           section50Interest: meta?.section50Interest !== undefined ? Number(meta.section50Interest) : undefined,
@@ -332,7 +334,16 @@ export async function GET(request: NextRequest) {
         tasks: mappedTasks,
         invoices: mappedInvoices,
         dscTokens: mappedDsc,
-        portalCredentials: credRecs.map((r) => r.payload),
+        portalCredentials: credRecs.map((r) => {
+          const c = r.payload || {};
+          return {
+            ...c,
+            password: maskSecretValue(c.password || ""),
+            tokenPin: c.tokenPin ? maskSecretValue(c.tokenPin) : undefined,
+            hasPassword: Boolean(c.password),
+            hasTokenPin: Boolean(c.tokenPin),
+          };
+        }),
         documents: mappedDocuments,
         notices: noticeRecs.map((r) => r.payload),
         auditTrail: mappedAuditTrail,

@@ -266,12 +266,13 @@ export const ClientPortalPwa: React.FC<ClientPortalPwaProps> = ({
     : null;
 
   React.useEffect(() => {
-    if (currentClient?.gstin) {
-      setSelectedGstin(currentClient.gstin);
+    const firstGstin = currentClient?.gstinRecords?.[0]?.gstin || currentClient?.gstin;
+    if (firstGstin) {
+      setSelectedGstin(firstGstin);
     } else if (currentClient?.pan) {
       setSelectedGstin(currentClient.pan);
     }
-  }, [currentClient?.gstin, currentClient?.pan]);
+  }, [currentClient?.gstin, currentClient?.gstinRecords, currentClient?.pan]);
 
   const siblingEntities = currentUser?.role === "CLIENT"
     ? (currentUser.clientGroupId
@@ -465,7 +466,7 @@ export const ClientPortalPwa: React.FC<ClientPortalPwaProps> = ({
         }
 
         if (!meta) {
-          const valRes = await validateAndExtractStatutoryNotice(file, currentClient.name, currentClient.pan, currentClient.gstin);
+          const valRes = await validateAndExtractStatutoryNotice(file, currentClient.name, currentClient.pan, selectedGstin || currentClient.gstin);
           if (!valRes.isValid) {
             setValidationRejection(valRes.diagnostics);
             toast.error("Upload Rejected: Invalid Statutory Notice", valRes.diagnostics.errorMessage || "No departmental DIN or statutory sections found.");
@@ -575,7 +576,7 @@ export const ClientPortalPwa: React.FC<ClientPortalPwaProps> = ({
   const handleSubmitClientUtr = async () => {
     if (!selectedInvoiceForUtr || !currentClient) return;
     if (!clientUtrInput.trim()) {
-      alert("Please enter the 12-digit UTR or Bank transaction reference number");
+      toast.warning("Reference Required", "Please enter the 12-digit UTR or Bank transaction reference number.");
       return;
     }
 

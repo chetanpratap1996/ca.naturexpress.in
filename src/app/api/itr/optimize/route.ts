@@ -6,6 +6,13 @@ import { DocumentItem } from "@/lib/types";
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await authenticateServerRequest(req);
+    if (!auth.isAuthenticated || !["PARTNER", "ARTICLE", "TEAM"].includes(auth.role || "")) {
+      return NextResponse.json(
+        { success: false, error: "Firm staff authorization required." },
+        { status: auth.isAuthenticated ? 403 : 401 }
+      );
+    }
     const { searchParams } = new URL(req.url);
     const db = ensureDatabase();
 
@@ -38,19 +45,33 @@ export async function GET(req: NextRequest) {
     }
 
     // Query 3: On-the-fly calculation with query parameters
-    const salary = Number(searchParams.get("salary") || "1250000");
-    const sec80C = Number(searchParams.get("sec80C") || "150000");
-    const sec80D = Number(searchParams.get("sec80D") || "25000");
-    const homeLoan = Number(searchParams.get("homeLoan") || "150000");
+    const salary = Number(searchParams.get("salary") || "0");
+    const sec80C = Number(searchParams.get("sec80C") || "0");
+    const sec80D = Number(searchParams.get("sec80D") || "0");
+    const homeLoan = Number(searchParams.get("homeLoan") || "0");
+    const qName = searchParams.get("taxpayerName") || "Assessee";
+    const qPan = (searchParams.get("pan") || pan || "").toUpperCase();
+
+    if (!searchParams.has("salary") && (clientId || pan)) {
+      return NextResponse.json({
+        success: true,
+        found: false,
+        savedComputation: null,
+      });
+    }
+
+    const rawAy = searchParams.get("ay") || "";
+    const assessmentYear: "AY 2026-27" | "AY 2025-26" | "AY 2024-25" =
+      rawAy === "AY 2025-26" || rawAy === "AY 2024-25" ? rawAy : "AY 2026-27";
 
     const defaultParams: ItrIncomeParameters = {
-      taxpayerName: "Chetan Pratap Singh",
-      pan: "ABFPS1234E",
+      taxpayerName: qName,
+      pan: qPan,
       category: "INDIVIDUAL",
-      assessmentYear: "AY 2026-27",
+      assessmentYear,
       salaryGross: salary,
       salaryExemptions: 0,
-      professionalTax: 2500,
+      professionalTax: salary > 0 ? 2500 : 0,
       annualRentReceived: 0,
       municipalTaxesPaid: 0,
       homeLoanInterestSelfOccupied: homeLoan,
@@ -62,19 +83,19 @@ export async function GET(req: NextRequest) {
       stcg111A: 0,
       ltcg112A: 0,
       otherLtcg112: 0,
-      savingsInterest: 18000,
-      fdInterestAndDividends: 32000,
+      savingsInterest: 0,
+      fdInterestAndDividends: 0,
       familyPension: 0,
       sec80C,
       sec80D_Self: sec80D,
-      sec80D_ParentsSenior: 50000,
-      sec80D_Checkup: 5000,
-      sec80CCD_1B: 50000,
+      sec80D_ParentsSenior: 0,
+      sec80D_Checkup: 0,
+      sec80CCD_1B: 0,
       sec80CCD_2_Employer: 0,
       sec80E_EduLoan: 0,
       sec80G_Donations: 0,
       sec80JJAA: 0,
-      tdsPaid: 65000,
+      tdsPaid: 0,
       advanceTaxPaid: 0,
       tcsPaid: 0
     };
@@ -96,6 +117,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const auth = await authenticateServerRequest(req);
+    if (!auth.isAuthenticated || !["PARTNER", "ARTICLE", "TEAM"].includes(auth.role || "")) {
+      return NextResponse.json(
+        { success: false, error: "Firm staff authorization required." },
+        { status: auth.isAuthenticated ? 403 : 401 }
+      );
+    }
     const body = await req.json();
     const action = body.action || "OPTIMIZE";
     const params: ItrIncomeParameters = body.params || body;

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import { useDismissible } from "@/lib/hooks/useDismissible";
 import { ClientEntity } from "@/lib/types";
 import { toast } from "@/components/shared/ToastNotification";
 import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
@@ -492,7 +493,12 @@ export const ClientNotificationBroadcasterModal: React.FC<ClientNotificationBroa
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="bg-white rounded-3xl max-w-4xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 animate-scaleUp max-h-[92vh] flex flex-col font-sans">
         
         {/* Header */}

@@ -302,7 +302,7 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({
   const [suggestedSubject, setSuggestedSubject] = useState("");
   const [hasCustomGeneratedDraft, setHasCustomGeneratedDraft] = useState(false);
 
-  const { selectedClient: globalClient, isFirmWideView } = useClientContext();
+  const { selectedClient: globalClient, selectedGstin, isFirmWideView } = useClientContext();
   const [linkedNoticeId, setLinkedNoticeId] = useState<string | null>(initialNotice?.id || null);
 
   React.useEffect(() => {
@@ -367,7 +367,7 @@ export const NoticeReplyDrafter: React.FC<NoticeReplyDrafterProps> = ({
     : (customPan || selectedClient?.pan || "");
 
   const activeGstin = (globalClient && !isFirmWideView)
-    ? (globalClient.gstin || globalClient.gstinRecords?.[0]?.gstin || "")
+    ? (selectedGstin || globalClient.gstin || globalClient.gstinRecords?.[0]?.gstin || "")
     : (customGstin || selectedClient?.gstin || "");
 
   // Generate dynamic draft

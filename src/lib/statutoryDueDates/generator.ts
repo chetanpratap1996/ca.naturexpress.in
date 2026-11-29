@@ -30,11 +30,11 @@ export function generateAnnualComplianceSchedule(
   // Active Monthly GSTINs (Current Period: October 2026 / November 2026)
   gstinList.forEach((g) => {
     if (g.status === "ACTIVE") {
-      const stateSuffix = g.stateCode ? `-${g.stateCode}` : "";
+      const gstinSuffix = g.gstin ? `-${g.gstin.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}` : g.stateCode ? `-${g.stateCode}` : "";
 
       // GSTR-1 Monthly (Due 11th Nov 2026 for Oct 2026)
       tasks.push({
-        id: `TSK-GSTR1-${cleanId}${stateSuffix}-OCT26`,
+        id: `TSK-GSTR1-${cleanId}${gstinSuffix}-OCT26`,
         entityId,
         entityName: `${entityName} (${g.stateName || g.stateCode})`,
         groupId,
@@ -60,7 +60,7 @@ export function generateAnnualComplianceSchedule(
 
       // GSTR-3B Monthly (Due 20th Nov 2026 for Oct 2026)
       tasks.push({
-        id: `TSK-GSTR3B-${cleanId}${stateSuffix}-OCT26`,
+        id: `TSK-GSTR3B-${cleanId}${gstinSuffix}-OCT26`,
         entityId,
         entityName: `${entityName} (${g.stateName || g.stateCode})`,
         groupId,

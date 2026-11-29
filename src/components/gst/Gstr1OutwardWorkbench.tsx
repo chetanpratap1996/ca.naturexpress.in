@@ -905,7 +905,12 @@ export function Gstr1OutwardWorkbench() {
 
       {/* Client Docs Modal */}
       {showClientDocs && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowClientDocs(false);
+          }}
+        >
           <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl space-y-3">
             <div className="flex items-center justify-between border-b pb-2">
               <h3 className="text-sm font-bold text-slate-900">Client Uploaded Sales Documents</h3>
@@ -941,7 +946,12 @@ export function Gstr1OutwardWorkbench() {
 
       {/* Manual Entry Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddModal(false);
+          }}
+        >
           <form onSubmit={handleAddManualInvoice} className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl space-y-3">
             <div className="flex items-center justify-between border-b pb-2">
               <h3 className="text-sm font-bold text-slate-900">Add Outward Invoice / Credit Note</h3>

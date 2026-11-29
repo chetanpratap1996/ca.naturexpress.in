@@ -124,12 +124,20 @@ export async function upsertWorkspaceRecord<T = any>(params: {
   const entityUuid = params.entityId && UUID_REGEX.test(params.entityId) ? params.entityId : null;
 
   if (params.matchKey && params.matchValue) {
-    const existing = await pool.query(
-      `SELECT id FROM public.firm_workspace_records
-       WHERE firm_id = $1 AND record_type = $2 AND payload->>$3 = $4
-       LIMIT 1`,
-      [params.firmId, params.recordType, params.matchKey, params.matchValue]
-    );
+    const existing = entityUuid
+      ? await pool.query(
+          `SELECT id FROM public.firm_workspace_records
+           WHERE firm_id = $1 AND record_type = $2 AND payload->>$3 = $4
+             AND (entity_id = $5 OR entity_id IS NULL)
+           LIMIT 1`,
+          [params.firmId, params.recordType, params.matchKey, params.matchValue, entityUuid]
+        )
+      : await pool.query(
+          `SELECT id FROM public.firm_workspace_records
+           WHERE firm_id = $1 AND record_type = $2 AND payload->>$3 = $4
+           LIMIT 1`,
+          [params.firmId, params.recordType, params.matchKey, params.matchValue]
+        );
     if (existing.rows[0]?.id) {
       await pool.query(
         `UPDATE public.firm_workspace_records
@@ -148,4 +156,40 @@ export async function upsertWorkspaceRecord<T = any>(params: {
     [params.firmId, entityUuid, params.recordType, JSON.stringify(params.payload)]
   );
   return inserted.rows[0].id;
+}
+
+/**
+ * Resolves a client entity by primary GSTIN or secondary gstinRecords in GST_CLIENT_PROFILE.
+ */
+export async function resolveEntityByGstin(
+  firmId: string,
+  gstin: string
+): Promise<{ id: string; entity_name: string } | null> {
+  const cleanGstin = (gstin || "").trim().toUpperCase();
+  if (!cleanGstin) return null;
+  const pool = getPostgresPool();
+  const direct = await pool.query(
+    `SELECT id, entity_name FROM public.client_entities
+     WHERE firm_id = $1 AND UPPER(COALESCE(gstin, '')) = $2
+     LIMIT 1`,
+    [firmId, cleanGstin]
+  );
+  if (direct.rows[0]) return direct.rows[0];
+
+  const profRes = await pool.query(
+    `SELECT wr.entity_id, wr.payload, ce.entity_name
+     FROM public.firm_workspace_records wr
+     JOIN public.client_entities ce ON ce.id = wr.entity_id AND ce.firm_id = $1
+     WHERE wr.firm_id = $1 AND wr.record_type = 'GST_CLIENT_PROFILE'
+       AND wr.payload::text ILIKE $2
+     LIMIT 10`,
+    [firmId, `%${cleanGstin}%`]
+  );
+  for (const row of profRes.rows) {
+    const recs = Array.isArray(row.payload?.gstinRecords) ? row.payload.gstinRecords : [];
+    if (recs.some((g: any) => String(g?.gstin || "").trim().toUpperCase() === cleanGstin)) {
+      return { id: row.entity_id, entity_name: row.entity_name };
+    }
+  }
+  return null;
 }

@@ -176,7 +176,7 @@ export const BillingWip: React.FC<BillingWipProps> = ({ invoices, clients = [], 
   const handleConfirmReconciliation = async () => {
     if (!reconcileModalInvoice) return;
     if (!utrInput.trim()) {
-      alert("Please provide the Bank UTR / Cheque reference number");
+      toast.warning("Reference Required", "Please provide the Bank UTR / Cheque reference number.");
       return;
     }
 

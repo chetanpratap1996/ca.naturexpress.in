@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import { resolveFirmUuid, listWorkspaceRecords } from "@/lib/server/pgHelpers";
 import { Msme43BhClauseItem, NoticeRecord } from "@/lib/types";
@@ -22,10 +23,17 @@ export interface PredictiveNoticeRisk {
 
 export async function GET(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
-  if (errorResponse) return errorResponse;
+  if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "notices-udin");
+  if (toolError) return toolError;
   try {
     const firmId = await resolveFirmUuid(auth);
-    const entityIdParam = req.nextUrl.searchParams.get("entityId");
+    const rawEntityId = req.nextUrl.searchParams.get("entityId");
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (rawEntityId && !UUID_RE.test(rawEntityId)) {
+      return NextResponse.json({ success: false, error: "Invalid entityId format." }, { status: 400 });
+    }
+    const entityIdParam = rawEntityId || null;
     const pool = getPostgresPool();
 
     const [{ rows }, msmeRecs, gstRecoRecs, aisRecoRecs, openNotices] = await Promise.all([
@@ -33,7 +41,7 @@ export async function GET(req: NextRequest) {
         ? pool.query("SELECT id, entity_name, pan, gstin, type FROM public.client_entities WHERE firm_id = $1 AND id = $2", [firmId, entityIdParam])
         : pool.query("SELECT id, entity_name, pan, gstin, type FROM public.client_entities WHERE firm_id = $1", [firmId]),
       listWorkspaceRecords<Msme43BhClauseItem>(firmId, "MSME_43BH_RECORD", entityIdParam),
-      listWorkspaceRecords<any>(firmId, "GSTR2B_RECONCILIATION", entityIdParam),
+      listWorkspaceRecords<any>(firmId, "GST_RECONCILIATION", entityIdParam),
       listWorkspaceRecords<any>(firmId, "AIS_RECONCILIATION", entityIdParam),
       listWorkspaceRecords<NoticeRecord>(firmId, "NOTICE_RECORD", entityIdParam),
     ]);
@@ -76,7 +84,7 @@ export async function GET(req: NextRequest) {
       const p = rec.payload;
       const eid = rec.entity_id || p?.entityId;
       const c = eid ? clientMap.get(eid) : null;
-      const variance = Number(p?.excessItcClaimed || p?.itcVarianceInr || 0);
+      const variance = Number(p?.excessItcClaimed || p?.itcVarianceInr || p?.missingItcInr || p?.ineligible17_5ItcInr || 0);
       if (!c || variance <= 0) continue;
       risks.push({
         id: `RISK-88D-${eid}-${rec.id}`,

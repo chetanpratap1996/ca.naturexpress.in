@@ -160,13 +160,19 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { errorResponse } = await enforceApiRole(request, ["PARTNER", "ARTICLE", "TEAM"]);
-  if (errorResponse) return errorResponse;
+  const { auth, errorResponse } = await enforceApiRole(request, ["PARTNER", "ARTICLE", "TEAM"]);
+  if (errorResponse || !auth) return errorResponse!;
   try {
     const body = await request.json();
     const { action, sessionId, dscId, staffName, purpose } = body;
 
     if (action === "PARTNER_ADJUDICATE_SWARM") {
+      if (auth.role !== "PARTNER") {
+        return NextResponse.json(
+          { success: false, error: "Only a CA Partner can execute Partner Adjudication." },
+          { status: 403 }
+        );
+      }
       const updatedSession = coordinator.runPartnerAdjudication(
         sessionId || session1.sessionId,
         {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import { useDismissible } from "@/lib/hooks/useDismissible";
 import { 
   Bell, 
   Check, 
@@ -54,6 +55,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   clientName,
 }) => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  useDismissible({ isOpen, onClose });
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<FilterCategory>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -328,7 +330,12 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 lg:p-6 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 lg:p-6 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div 
         className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
         role="dialog"

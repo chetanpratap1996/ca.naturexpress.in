@@ -114,7 +114,7 @@ export async function POST(request: NextRequest) {
 
     if (action === "SAVE_RATE_CARD") {
       const { entityId, entityType, turnoverMinCr, turnoverMaxCr, serviceCategory, sacCode, standardFee, defaultHours } = body;
-      if (!serviceCategory || !Number(standardFee)) {
+      if (!serviceCategory || !Number.isFinite(Number(standardFee)) || Number(standardFee) <= 0) {
         return NextResponse.json({ success: false, error: "serviceCategory and positive standardFee required." }, { status: 400 });
       }
       const ins = await pool.query(
@@ -154,8 +154,8 @@ export async function POST(request: NextRequest) {
         isActive,
       } = body;
 
-      if (!entityId || !UUID_REGEX.test(entityId) || !title || !Number(baseFee)) {
-        return NextResponse.json({ success: false, error: "Valid entityId, title, and baseFee required." }, { status: 400 });
+      if (!entityId || !UUID_REGEX.test(entityId) || !title || !Number.isFinite(Number(baseFee)) || Number(baseFee) <= 0) {
+        return NextResponse.json({ success: false, error: "Valid entityId, title, and positive baseFee required." }, { status: 400 });
       }
 
       if (id && UUID_REGEX.test(id)) {
@@ -181,6 +181,9 @@ export async function POST(request: NextRequest) {
             firmId,
           ]
         );
+        if (upd.rows.length === 0) {
+          return NextResponse.json({ success: false, error: "Retainer schedule not found." }, { status: 404 });
+        }
         return NextResponse.json({ success: true, retainer: upd.rows[0] });
       }
 

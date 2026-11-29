@@ -13,6 +13,7 @@ import {
 } from "@/lib/intelligence/types";
 import { PAN_INDIA_STATES } from "@/lib/intelligence/panIndiaDirectory";
 import { DEFAULT_FIRM_BRANDING, getFirmBranding } from "@/lib/config/branding";
+import { toast } from "@/components/shared/ToastNotification";
 import { 
   Search, 
   Filter, 
@@ -184,10 +185,10 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
         setSearchQuery(gstinToScrape);
         await fetchLeads();
       } else {
-        alert(data.error || "Failed to resolve GSTIN against registries.");
+        toast.error("GSTIN Lookup Failed", data.error || "Failed to resolve GSTIN against registries.");
       }
     } catch (err: any) {
-      alert("Error resolving GSTIN: " + err.message);
+      toast.error("GSTIN Lookup Error", err.message || "Error resolving GSTIN.");
     } finally {
       setIsQuickScraping(false);
     }
@@ -398,10 +399,10 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
         setLogFollowUpDate("");
         fetchLeads();
       } else {
-        alert(data.error || "Failed to log interaction");
+        toast.error("Activity Log Failed", data.error || "Failed to log interaction.");
       }
     } catch (e: any) {
-      alert("Error saving activity: " + e.message);
+      toast.error("Activity Log Error", e.message || "Error saving activity.");
     } finally {
       setIsLoggingActivity(false);
     }
@@ -423,14 +424,14 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
       });
       const data = await res.json();
       if (data.success) {
-        alert(`✅ Onboarded!\n${lead.legalName} has been converted into an active Practice Client (ID: ${data.clientId}). All statutory compliance workflows scheduled.`);
+        toast.success("Client Onboarded", `${lead.legalName} converted into an active Practice Client (ID: ${data.clientId}).`);
         if (onClientConverted) onClientConverted();
         fetchLeads();
       } else {
-        alert(data.error || "Failed to convert lead");
+        toast.error("Conversion Failed", data.error || "Failed to convert lead.");
       }
     } catch (e: any) {
-      alert("Conversion error: " + e.message);
+      toast.error("Conversion Error", e.message || "Failed to convert lead.");
     }
   };
 
@@ -482,13 +483,13 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
       });
       const data = await res.json();
       if (data.success) {
-        alert(`✅ Real Statutory Cadence Complete!\n• State Jurisdiction Processed: ${data.result.targetStateProcessed}\n• Recalculated Statutory Clocks: ${data.result.recalculatedCount}\n• Verified Entities Synchronized: ${data.result.newlyHarvestedCount}\n• Duration: ${data.result.executionDurationMs}ms`);
+        toast.success("Statutory Cadence Complete", `Processed ${data.result.targetStateProcessed} (${data.result.recalculatedCount} clocks, ${data.result.newlyHarvestedCount} synced).`);
         fetchLeads();
       } else {
-        alert(data.error || "Cadence cycle failed");
+        toast.error("Cadence Failed", data.error || "Cadence cycle failed.");
       }
     } catch (e: any) {
-      alert("Cadence trigger error: " + e.message);
+      toast.error("Cadence Error", e.message || "Cadence trigger error.");
     } finally {
       setIsCadenceRunning(false);
     }
@@ -498,7 +499,7 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
   const handleRunScan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scanCin.trim() && !scanGstin.trim() && !scanLegalName.trim()) {
-      alert("Please provide either a CIN, GSTIN, or Registered Entity Name to scrape.");
+      toast.warning("Input Required", "Please provide a CIN, GSTIN, or Registered Entity Name to scan.");
       return;
     }
 
@@ -526,10 +527,10 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
       if (data.success) {
         setScanResult(data);
       } else {
-        alert(data.error || "Scraping failed against statutory registries.");
+        toast.error("Registry Scan Failed", data.error || "Scraping failed against statutory registries.");
       }
     } catch (err: any) {
-      alert(err.message || "Network error running scraper");
+      toast.error("Network Error", err.message || "Network error running scraper.");
     } finally {
       setIsScanning(false);
     }
@@ -2312,7 +2313,7 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
               </button>
               <button
                 onClick={() => {
-                  alert("Bulk ingestion completed.");
+                  toast.success("Batch Ingestion Queued", "Bulk ingestion completed.");
                   setIsBulkOpen(false);
                 }}
                 disabled={isBulkProcessing}
@@ -2418,7 +2419,7 @@ export function PracticeGrowthCockpit({ onClientConverted }: { onClientConverted
             <div className="pt-3 border-t border-slate-200 flex justify-end">
               <button
                 onClick={() => {
-                  alert("✅ Settings saved successfully.");
+                  toast.success("Settings Saved", "Practice growth configuration updated.");
                   setIsConfigOpen(false);
                 }}
                 className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm"

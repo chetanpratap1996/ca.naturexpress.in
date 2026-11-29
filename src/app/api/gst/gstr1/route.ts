@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import {
   resolveFirmUuid,
+  resolveEntityByGstin,
   listWorkspaceRecords,
   upsertWorkspaceRecord,
   appendPgAuditLog,
@@ -12,6 +14,8 @@ import { Gstr1Engine, OutwardSalesInvoice } from "@/lib/gst/gstr1Engine";
 export async function GET(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
   if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "gst");
+  if (toolError) return toolError;
 
   try {
     const { searchParams } = new URL(req.url);
@@ -47,6 +51,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
   if (errorResponse || !auth) return errorResponse!;
+  const toolError = await enforceToolAccess(auth, "gst");
+  if (toolError) return toolError;
 
   try {
     const body = await req.json();
@@ -69,13 +75,9 @@ export async function POST(req: NextRequest) {
     });
 
     const firmId = await resolveFirmUuid(auth);
-    const pool = getPostgresPool();
-    const { rows: entRows } = await pool.query(
-      "SELECT id, entity_name FROM public.client_entities WHERE firm_id = $1 AND UPPER(gstin) = UPPER($2) LIMIT 1",
-      [firmId, clientGstin]
-    );
-    const entityId = entRows[0]?.id || null;
-    const entityName = entRows[0]?.entity_name || `GSTIN ${clientGstin}`;
+    const resolvedEnt = await resolveEntityByGstin(firmId, clientGstin);
+    const entityId = resolvedEnt?.id || null;
+    const entityName = resolvedEnt?.entity_name || `GSTIN ${clientGstin}`;
 
     const idKey = `gstr1-${clientGstin}-${taxPeriod}`.replace(/\s+/g, "_");
     const payload = {

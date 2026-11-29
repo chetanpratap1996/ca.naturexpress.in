@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
+import { useDismissible } from "@/lib/hooks/useDismissible";
 import { useClientContext } from "@/lib/context/ClientContext";
 import { ClientEntity } from "@/lib/types";
 import { toast } from "@/components/shared/ToastNotification";
@@ -43,6 +44,18 @@ export const UniversalClientSelector: React.FC<UniversalClientSelectorProps> = (
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isGstinDropdownOpen, setIsGstinDropdownOpen] = useState(false);
   const [isFyDropdownOpen, setIsFyDropdownOpen] = useState(false);
+  const gstinDropdownRef = useRef<HTMLDivElement>(null);
+  const fyDropdownRef = useRef<HTMLDivElement>(null);
+  useDismissible({
+    isOpen: isGstinDropdownOpen,
+    onClose: () => setIsGstinDropdownOpen(false),
+    containerRef: gstinDropdownRef,
+  });
+  useDismissible({
+    isOpen: isFyDropdownOpen,
+    onClose: () => setIsFyDropdownOpen(false),
+    containerRef: fyDropdownRef,
+  });
 
   const handleCopy = (e: React.MouseEvent, text: string, label: string) => {
     e.stopPropagation();
@@ -89,7 +102,7 @@ export const UniversalClientSelector: React.FC<UniversalClientSelectorProps> = (
         )}
 
         {availableGstins.length > 1 && (
-          <div className="relative">
+          <div className="relative" ref={gstinDropdownRef}>
             <button
               type="button"
               onClick={() => setIsGstinDropdownOpen((o) => !o)}
@@ -129,7 +142,7 @@ export const UniversalClientSelector: React.FC<UniversalClientSelectorProps> = (
       </div>
 
       {variant !== "compact" && (
-        <div className="relative">
+        <div className="relative" ref={fyDropdownRef}>
           <button
             type="button"
             onClick={() => setIsFyDropdownOpen((o) => !o)}

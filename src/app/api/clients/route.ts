@@ -3,6 +3,7 @@ import { ClientEntity } from "@/lib/types";
 import { isValidPan, isValidGstin } from "@/lib/utils";
 import { generateStatutoryTasksForClient } from "@/lib/statutoryTasks";
 import { authenticateServerRequest } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import { resolveFirmUuid, appendPgAuditLog, listWorkspaceRecords, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
@@ -13,6 +14,7 @@ import { DEFAULT_FIRM_BRANDING } from "@/lib/config/branding";
 import { parseCinStrict } from "@/lib/intelligence/registry/mcaEngine";
 import { reconcileGstinsWithPortal } from "@/lib/gst/gstReconcileServer";
 import { evaluateEntityThresholds } from "@/lib/config/entityDna";
+import { encryptSecretValue } from "@/lib/security/vaultCrypto";
 import crypto from "crypto";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -212,6 +214,8 @@ export async function POST(req: NextRequest) {
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
+    const toolError = await enforceToolAccess(auth, "client-master");
+    if (toolError) return toolError;
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
@@ -863,7 +867,7 @@ export async function POST(req: NextRequest) {
             portalName: cred.portalName || `${cred.portalType} Portal`,
             loginUrl: cred.loginUrl || portalUrls[cred.portalType] || "",
             username: String(cred.username).trim(),
-            password: String(cred.password).trim(),
+            password: encryptSecretValue(String(cred.password).trim()),
             secondaryIdentifier: cred.secondaryIdentifier || pan,
             registeredMobile: cred.registeredMobile || contactPhone || undefined,
             lastVerifiedAt: ts,

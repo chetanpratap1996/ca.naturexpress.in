@@ -1481,7 +1481,12 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
 
       {/* MODAL: VERIFY STATUTORY THRESHOLD INPUTS */}
       {isEditingThresholds && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsEditingThresholds(false);
+          }}
+        >
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h3 className="font-bold text-slate-900 text-sm">Verify Statutory Threshold Inputs</h3>
@@ -1537,7 +1542,12 @@ export const EntityDnaMaster: React.FC<EntityDnaMasterProps> = ({
 
       {/* MODAL: ADD / EDIT GSTIN */}
       {isGstinModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsGstinModalOpen(false);
+          }}
+        >
           <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>

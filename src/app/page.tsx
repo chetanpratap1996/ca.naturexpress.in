@@ -771,10 +771,7 @@ export default function Home() {
               activeTab={activePartnerTab}
               onSelectDomain={handleSelectDomain}
               onSelectTab={(tabId) => handleTabChange(tabId)}
-              onOpenDirectory={() => {
-                setClientMasterInitialTab("directory");
-                setIsClientMasterOpen(true);
-              }}
+              onOpenDirectory={() => setIsAppLauncherOpen(true)}
               isCollapsed={isSidebarCollapsed}
               urgentTaskCount={tasks.filter(t => t.status !== "FILED_AND_COMPLETED").length}
               activeNoticeCount={notices.length}

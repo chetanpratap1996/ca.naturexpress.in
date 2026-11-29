@@ -96,12 +96,16 @@ export function PillarSixMcaEnterpriseWorkbench() {
 
   const persistMcaRecord = async (recordType: string, payload: any) => {
     if (!selectedClient) return;
-    await fetch('/api/governance/records', {
+    const res = await fetch('/api/governance/records', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ recordType, entityId: selectedClient.id, payload }),
     });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.error || `Failed to save ${recordType} (HTTP ${res.status})`);
+    }
   };
 
   const handleAddDpt3Item = async (e: React.FormEvent) => {
@@ -122,11 +126,15 @@ export function PillarSixMcaEnterpriseWorkbench() {
       directorDeclarationObtained: dptCategory === 'DIRECTOR_LOAN_EXEMPT',
       statutoryAuditVerificationStatus: 'VERIFIED_GENUINE',
     };
-    setDpt3Items(prev => [newItem, ...prev]);
-    await persistMcaRecord('MCA_DPT3_RECORD', newItem);
-    setDptParty('');
-    setDptAmount('');
-    toast.success('DPT-3 Record Saved', `Added ${newItem.partyName} to Form DPT-3 register.`);
+    try {
+      await persistMcaRecord('MCA_DPT3_RECORD', newItem);
+      setDpt3Items(prev => [newItem, ...prev]);
+      setDptParty('');
+      setDptAmount('');
+      toast.success('DPT-3 Record Saved', `Added ${newItem.partyName} to Form DPT-3 register.`);
+    } catch (err: any) {
+      toast.error('Save Failed', err?.message || 'Could not persist DPT-3 record.');
+    }
   };
 
   const handleSyncMsmeFrom43Bh = async () => {
@@ -207,12 +215,12 @@ export function PillarSixMcaEnterpriseWorkbench() {
           email: selectedClient.primaryContact?.email || '',
           kycMode: 'WEB_KYC_OTP',
           hasDemographicChanges: false,
-          kycFilingDeadline: `${new Date().getFullYear()}-09-30`,
+          kycFilingDeadline: `${new Date().getMonth() < 3 ? new Date().getFullYear() - 1 : new Date().getFullYear()}-09-30`,
           kycStatus:
             d.dir3KycStatus === 'DEACTIVATED'
               ? 'DEACTIVATED_NON_FILING'
               : d.dir3KycStatus === 'OVERDUE'
-              ? 'DUE_FOR_RENEWAL'
+              ? 'DEACTIVATED_NON_FILING'
               : 'COMPLIANT_ACTIVE',
           daysUntilExpiry: 0,
           lateFeeExposureInr: d.dir3KycStatus === 'COMPLIANT' ? 0 : 5000,

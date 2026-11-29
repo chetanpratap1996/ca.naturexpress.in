@@ -65,11 +65,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Hard server-side Pay-to-Release check for non-draft client downloads
+    // Hard server-side Pay-to-Release check for client downloads
     const isFirmStaff = ["PARTNER", "ARTICLE", "TEAM"].includes(auth.role);
     const isDraftRequest = searchParams.get("draft") === "true";
 
-    if (!isFirmStaff && !isDraftRequest) {
+    if (!isFirmStaff) {
       const cfgRecs = await listWorkspaceRecords<PayToReleaseConfig>(firmId, "PAY_TO_RELEASE_CONFIG", doc.entity_id);
       const payConfig = cfgRecs[0]?.payload;
 

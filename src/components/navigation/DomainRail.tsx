@@ -257,7 +257,7 @@ export const DomainRail: React.FC<DomainRailProps> = ({
                   ? "justify-center p-2.5" 
                   : "justify-between px-3 py-2"
               } border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900`}
-              title="Client Directory (⌘M)"
+              title="Workspaces Directory (⌘M)"
             >
               <div className={`flex items-center ${isCollapsed ? "justify-center" : "gap-2.5 min-w-0"}`}>
                 <Grid className="w-4 h-4 text-btred-logo shrink-0" />

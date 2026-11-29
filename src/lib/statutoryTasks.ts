@@ -150,30 +150,32 @@ export function generateStatutoryTasksForClient(
     const gClean = g.gstin.replace(/[^a-zA-Z0-9]/g, "").slice(-6);
     if (!gstAlreadyFiledForCycle) {
       if (g.registrationType === "COMPOSITION") {
-        const cmpDue = getStatutoryGstDueDate(cycle.periodLabel, "CMP08", g);
-        tasks.push({
-          id: `TSK-CMP08-${cycle.periodKey}-${cleanId}-${gClean}`,
-          entityId,
-          entityName,
-          groupId,
-          category: "GST",
-          title: buildGstTaskTitle("CMP08", g),
-          period: `${cycle.fyLabel} Quarter`,
-          dueDate: cmpDue,
-          status: "DOCUMENTS_AWAITED",
-          assignedTo: article,
-          reviewedBy: partner,
-          priority: computeGstTaskPriority(cmpDue, referenceDate),
-          penaltyRisk: 0,
-          accruingDailyPenalty: 0,
-          missingDocumentsCount: 1,
-          missingDocumentsList: ["Quarterly Turnover Summary & Exempt Sales Split"],
-          chaseCount: 0,
-          pan,
-          gstin: g.gstin,
-          clientApprovalStatus: "PENDING",
-          penaltyNote: "Sec 47 Late Fee for CMP-08 post 18th of quarter-end month",
-        });
+        if (getExpectedReturnKindsForPeriod(g, cycle.periodLabel).includes("CMP08")) {
+          const cmpDue = getStatutoryGstDueDate(cycle.periodLabel, "CMP08", g);
+          tasks.push({
+            id: `TSK-CMP08-${cycle.periodKey}-${cleanId}-${gClean}`,
+            entityId,
+            entityName,
+            groupId,
+            category: "GST",
+            title: buildGstTaskTitle("CMP08", g),
+            period: `${cycle.fyLabel} Quarter`,
+            dueDate: cmpDue,
+            status: "DOCUMENTS_AWAITED",
+            assignedTo: article,
+            reviewedBy: partner,
+            priority: computeGstTaskPriority(cmpDue, referenceDate),
+            penaltyRisk: 0,
+            accruingDailyPenalty: 0,
+            missingDocumentsCount: 1,
+            missingDocumentsList: ["Quarterly Turnover Summary & Exempt Sales Split"],
+            chaseCount: 0,
+            pan,
+            gstin: g.gstin,
+            clientApprovalStatus: "PENDING",
+            penaltyNote: "Sec 47 Late Fee for CMP-08 post 18th of quarter-end month",
+          });
+        }
       } else if (g.filingFrequency === "QRMP") {
         const expectedQrmpKinds = getExpectedReturnKindsForPeriod(g, cycle.periodLabel);
         for (const qKind of expectedQrmpKinds) {
@@ -436,7 +438,8 @@ export function generateStatutoryTasksForClient(
         clientApprovalStatus: "PENDING",
         penaltyNote: "Sec 208/211: Applicable only if estimated tax > ₹10,000; Sec 234C 1%/month on shortfall",
       });
-    } else if (!itrAlreadyFiled && !isFreshlyIncorporated) {
+    }
+    if (!itrAlreadyFiled && !isFreshlyIncorporated) {
       tasks.push({
         id: `TSK-ITR-${cycle.fyStartYear}-${cleanId}`,
         entityId,

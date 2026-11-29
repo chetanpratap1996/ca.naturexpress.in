@@ -550,7 +550,7 @@ export const ItrComputationEngine: React.FC<ItrComputationEngineProps> = ({
         if (targetClientId) {
           const isOld = calculation.recommendedRegime === "OLD";
           const totalIncome = isOld ? calculation.taxableOrdinaryOld : calculation.taxableOrdinaryNew;
-          const totalTax = isOld ? (calculation as any).totalTaxOld : (calculation as any).totalTaxNew;
+          const totalTax = isOld ? calculation.totalTaxLiabilityOld : calculation.totalTaxLiabilityNew;
           const netPayable = (totalTax || 0) - (calculation.totalPrepaid || 0);
           writeClientTaxBridge(targetClientId, assessmentYear.replace("AY ", ""), {
             itrSyncedAt: new Date().toISOString(),

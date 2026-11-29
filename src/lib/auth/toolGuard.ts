@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ServerAuthContext } from "@/lib/auth/serverAuth";
 import { getPostgresPool } from "@/lib/server/postgres";
+import { resolveFirmUuid } from "@/lib/server/pgHelpers";
 
 export type ModuleToolKey =
   | "tasks"
@@ -41,12 +42,13 @@ export async function enforceToolAccess(
 
   try {
     const pool = getPostgresPool();
+    const firmUuid = await resolveFirmUuid(auth);
     const res = await pool.query(
       `SELECT payload->'allowedTools' AS tools
        FROM public.firm_workspace_records
-       WHERE firm_id::text = $1 AND record_type = 'STAFF_PROFILE' AND payload->>'id' = $2
+       WHERE firm_id = $1 AND record_type = 'STAFF_PROFILE' AND payload->>'id' = $2
        LIMIT 1`,
-      [auth.firmId || "", auth.user.id]
+      [firmUuid, auth.user.id]
     );
     const tools: string[] = Array.isArray(res.rows[0]?.tools)
       ? res.rows[0].tools

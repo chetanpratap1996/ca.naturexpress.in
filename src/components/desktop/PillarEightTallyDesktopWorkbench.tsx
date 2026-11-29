@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { toast } from '@/components/shared/ToastNotification';
 import { 
   Keyboard, 
   Layers, 
@@ -953,7 +954,7 @@ export default function PillarEightTallyDesktopWorkbench() {
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
-                  onClick={() => alert('WhatsApp briefing dispatched successfully to Partner mobile!')}
+                  onClick={() => toast.success("Briefing Dispatched", "WhatsApp briefing dispatched to Partner mobile.")}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all"
                 >
                   <Send className="w-3.5 h-3.5" />

@@ -375,7 +375,8 @@ export async function PATCH(req: NextRequest) {
 
     let autoDraftedInvoice: any = null;
     if (isCompleted && cur.status !== "FILED_AND_COMPLETED") {
-      const ackName = `${cur.title.replace(/\s+/g, "_")}_Acknowledgment_${nextArn}.pdf`;
+      const arnSuffix = nextArn ? `_${nextArn}` : "";
+      const ackName = `${cur.title.replace(/\s+/g, "_")}_Acknowledgment${arnSuffix}.pdf`;
       const docCat = cur.category === "GST" ? "GST_INVOICES" : cur.category === "TDS" ? "CHALLAN" : "TAX_COMPUTATION";
       const actorUuid = auth.user?.id && UUID_REGEX.test(auth.user.id) ? auth.user.id : null;
 
@@ -442,7 +443,7 @@ export async function PATCH(req: NextRequest) {
         payload: {
           id: `NOTIF-FILED-${Date.now()}`,
           title: `Return Successfully Filed: ${cur.title}`,
-          message: `Official return for ${cur.period} has been filed (ARN: ${nextArn}). Acknowledgment available in your Vault.`,
+          message: `Official return for ${cur.period} has been filed${nextArn ? ` (ARN: ${nextArn})` : ""}. Acknowledgment available in your Vault.`,
           category: "COMPLIANCE",
           priority: "HIGH",
           recipientRole: "CLIENT",

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateServerRequest } from "@/lib/auth/serverAuth";
+import { enforceToolAccess } from "@/lib/auth/toolGuard";
 import { getPostgresPool } from "@/lib/server/postgres";
 import { resolveFirmUuid, appendPgAuditLog } from "@/lib/server/pgHelpers";
 import { ensureBillingSchema, getIndianFyFromDate } from "@/lib/server/billingSchema";
@@ -46,6 +47,8 @@ export async function GET(request: NextRequest) {
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
+    const toolError = await enforceToolAccess(auth, "billing-wip");
+    if (toolError) return toolError;
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
@@ -167,6 +170,8 @@ export async function POST(request: NextRequest) {
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
+    const toolError = await enforceToolAccess(auth, "billing-wip");
+    if (toolError) return toolError;
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();
@@ -293,6 +298,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const entRes = await pool.query(
+      "SELECT entity_name, pan FROM public.client_entities WHERE id = $1 AND firm_id = $2 LIMIT 1",
+      [entityId, firmId]
+    );
+    if (entRes.rows.length === 0) {
+      return NextResponse.json(
+        { success: false, error: "Client entity not found in your firm." },
+        { status: 404 }
+      );
+    }
+
     const ins = await pool.query(
       `INSERT INTO public.wip_jobs (
         firm_id, entity_id, financial_year, service_title, sac_code,
@@ -300,11 +316,6 @@ export async function POST(request: NextRequest) {
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, 'READY_FOR_BILLING')
       RETURNING *`,
       [firmId, entityId, fy, serviceTitle, sacCode, assignedStaff, hoursSpent, estimatedFee, completionDate]
-    );
-
-    const entRes = await pool.query(
-      "SELECT entity_name, pan FROM public.client_entities WHERE id = $1 AND firm_id = $2 LIMIT 1",
-      [entityId, firmId]
     );
 
     return NextResponse.json({
@@ -330,6 +341,8 @@ export async function PATCH(request: NextRequest) {
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
+    const toolError = await enforceToolAccess(auth, "billing-wip");
+    if (toolError) return toolError;
 
     const firmId = await resolveFirmUuid(auth);
     const pool = getPostgresPool();

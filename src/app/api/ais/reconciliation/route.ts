@@ -4,146 +4,56 @@ import { SftEngine } from "@/lib/ais/sftEngine";
 import { AisCrossReconciler, AisRecordInput, BooksIncomeSourceItem } from "@/lib/ais/aisCrossReconciler";
 import { InsightNoticeForecaster } from "@/lib/ais/insightNoticeForecaster";
 import { getPostgresPool } from "@/lib/server/postgres";
-import { resolveFirmUuid, appendPgAuditLog, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
+import { resolveFirmUuid, appendPgAuditLog, listWorkspaceRecords, upsertWorkspaceRecord } from "@/lib/server/pgHelpers";
 import { executePostgresAutopilotSweep } from "@/lib/automation/postgresAutopilot";
 
 export async function GET(req: NextRequest) {
-  const { errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
-  if (errorResponse) return errorResponse;
+  const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
+  if (errorResponse || !auth) return errorResponse!;
   try {
     const { searchParams } = new URL(req.url);
-    const pan = searchParams.get("pan") || "ABFPS1234E";
-    const ay = searchParams.get("ay") || "AY 2026-27";
-    const fy = searchParams.get("fy") || "FY 2025-26";
-    const isSenior = searchParams.get("isSenior") === "true";
+    const pan = (searchParams.get("pan") || "").trim().toUpperCase();
+    const ay = searchParams.get("ay") || "";
+    const fy = searchParams.get("fy") || "";
 
-    const sampleAis: AisRecordInput[] = [
-      {
-        id: "ais-1",
-        informationCode: "SFT-004",
-        reportingEntity: "HDFC Bank Limited (Palasia Branch)",
-        description: "Cash deposits in current/savings account aggregating to ₹10 Lakh or more (SFT-004)",
-        pan,
-        reportedAmount: 1450000,
-        taxDeducted: 0,
-        sourceType: "SFT_HIGH_VALUE"
-      },
-      {
-        id: "ais-2",
-        informationCode: "SEC_194J",
-        reportingEntity: "Tata Consultancy Services Ltd",
-        description: "TDS on Professional/Technical Fees under Section 194J @ 10%",
-        pan,
-        reportedAmount: 850000,
-        taxDeducted: 85000,
-        sourceType: "TDS_26AS"
-      },
-      {
-        id: "ais-3",
-        informationCode: "SEC_194",
-        reportingEntity: "ITC Limited (Registrar & Transfer Agent)",
-        description: "Dividend distributed by domestic company under Section 194",
-        pan,
-        reportedAmount: 48500,
-        taxDeducted: 4850,
-        sourceType: "DIVIDEND"
-      },
-      {
-        id: "ais-4",
-        informationCode: "SFT-017",
-        reportingEntity: "Zerodha Broking Limited",
-        description: "Sale of listed equity shares / units of equity-oriented mutual funds (SFT-017)",
-        pan,
-        reportedAmount: 2240000,
-        taxDeducted: 0,
-        sourceType: "SECURITIES_TRADING"
-      },
-      {
-        id: "ais-5",
-        informationCode: "SEC_194A",
-        reportingEntity: "State Bank of India (Indore Main Branch)",
-        description: "Interest from Term Deposits (FD) & Savings Bank Account u/s 194A",
-        pan,
-        reportedAmount: 76200,
-        taxDeducted: 7620,
-        sourceType: "INTEREST_SAVINGS_FD"
-      },
-      {
-        id: "ais-6",
-        informationCode: "TCS_206C_1G",
-        reportingEntity: "ICICI Bank Forex Services",
-        description: "Outward remittance under Liberalised Remittance Scheme (LRS) / TCS u/s 206C(1G)",
-        pan,
-        reportedAmount: 620000,
-        taxDeducted: 31000,
-        sourceType: "FOREIGN_REMITTANCE"
-      }
-    ];
-
-    const sampleBooks: BooksIncomeSourceItem[] = [
-      {
-        id: "bk-1",
-        category: "BUSINESS_PROFESSION",
-        ledgerName: "Tata Consultancy Services Ltd",
-        financialYear: fy,
-        grossAmountInr: 850000,
-        tdsOrTcsInr: 85000,
-        sectionCode: "194J"
-      },
-      {
-        id: "bk-2",
-        category: "OTHER_SOURCES",
-        ledgerName: "State Bank of India Interest",
-        financialYear: fy,
-        grossAmountInr: 76200,
-        tdsOrTcsInr: 7620,
-        sectionCode: "194A"
-      },
-      {
-        id: "bk-3",
-        category: "TDS_TCS_CREDIT",
-        ledgerName: "ICICI Bank Foreign Outward TCS",
-        financialYear: fy,
-        grossAmountInr: 620000,
-        tdsOrTcsInr: 31000,
-        sectionCode: "206C(1G)"
-      }
-    ];
-
-    const report = AisCrossReconciler.reconcile({
-      pan,
-      assessmentYear: ay,
-      financialYear: fy,
-      isSeniorCitizen: isSenior,
-      aisRecords: sampleAis,
-      booksItems: sampleBooks,
-      clientAnnualTurnoverInr: 12500000
+    const firmId = await resolveFirmUuid(auth);
+    const recs = await listWorkspaceRecords<any>(firmId, "AIS_RECONCILIATION");
+    const match = recs.find((r) => {
+      const p = r.payload;
+      if (!p) return false;
+      const panMatch = !pan || String(p.pan || "").toUpperCase() === pan;
+      const ayMatch = !ay || String(p.assessmentYear || "") === ay;
+      return panMatch && ayMatch;
     });
 
+    if (!match) {
+      return NextResponse.json({
+        success: true,
+        found: false,
+        report: null,
+        forecast: null,
+      });
+    }
+
+    const saved = match.payload;
     const forecast = InsightNoticeForecaster.forecastNoticeExposure({
-      pan,
-      taxpayerName: "Chetan Pratap Singh",
-      financialYear: fy,
-      assessmentYear: ay,
-      totalUnreportedIncomeInr: report.summary.totalUnreportedIncomeExposureInr,
-      totalDiscrepancyAmountInr: report.summary.potentialAdditionRiskSec143_1_Inr,
-      hasUnexplainedCashSft: true,
-      unexplainedCashAmountInr: 1450000,
-      unclaimedTdsInr: report.summary.unclaimedTdsCreditInr,
-      discrepantItems: report.reconciledItems
-        .filter(i => i.recoStatus !== "MATCHED_IN_ITR")
-        .map(i => ({
-          code: i.informationCode,
-          entity: i.reportingEntity,
-          reportedAmount: i.aisReportedAmount,
-          description: i.sourceDescription
-        }))
+      pan: saved.pan || pan,
+      taxpayerName: saved.clientName || "Assessee",
+      financialYear: fy || "FY 2025-26",
+      assessmentYear: saved.assessmentYear || ay || "AY 2026-27",
+      totalUnreportedIncomeInr: Number(saved.unreconciledAmountInr || 0),
+      totalDiscrepancyAmountInr: Number(saved.unreconciledAmountInr || 0),
+      hasUnexplainedCashSft: Number(saved.sftEntriesCount || 0) > 0,
+      unexplainedCashAmountInr: Number(saved.unreconciledAmountInr || 0),
+      unclaimedTdsInr: Number(saved.totalTds26asInr || 0),
+      discrepantItems: Array.isArray(saved.discrepantItems) ? saved.discrepantItems : [],
     });
 
     return NextResponse.json({
       success: true,
-      report,
-      forecast
+      found: true,
+      report: saved.report || saved,
+      forecast,
     });
   } catch (error: any) {
     return NextResponse.json({
@@ -178,7 +88,6 @@ export async function POST(req: NextRequest) {
     });
 
     // Persist AIS reconciliation state directly into PostgreSQL
-    try {
       const firmId = await resolveFirmUuid(auth);
       const pool = getPostgresPool();
       const { rows: entRows } = await pool.query(
@@ -267,9 +176,6 @@ export async function POST(req: NextRequest) {
       });
 
       executePostgresAutopilotSweep(firmId, "AIS Forensic Reconciliation").catch(() => null);
-    } catch (saveErr) {
-      console.warn("Could not persist AIS data to Postgres:", saveErr);
-    }
 
     return NextResponse.json({
       success: true,

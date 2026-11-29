@@ -12,6 +12,7 @@ import {
   recordGstApiCredits,
   setGstApiCache,
 } from "@/lib/gst/gstApiCache";
+import { getPeriodsForFy } from "@/lib/gst/gstClientFetch";
 import {
   buildGstTaskTitle,
   canonicalizeReturnKind,
@@ -21,6 +22,7 @@ import {
   getExpectedReturnKindsForPeriod,
   getExpectedReturnPeriodsForFy,
   getStatutoryGstDueDate,
+  parsePeriodLabel,
   resolveActiveGstCycle,
   taskMatchesGstin,
 } from "@/lib/gst/gstComplianceEngine";
@@ -28,6 +30,33 @@ import { GstinRecordItem } from "@/lib/types";
 
 export function normalizeGstnPeriodToLabel(rawPeriod: string): string {
   return normalizeGstPeriod(rawPeriod).periodLabel;
+}
+
+function resolvePeriodFilingFrequency(
+  periodLabel: string,
+  fallback: "MONTHLY" | "QRMP",
+  quarters?: Array<{ quarter: string; preference: string }>
+): "MONTHLY" | "QRMP" {
+  if (!Array.isArray(quarters) || quarters.length === 0) return fallback;
+  const parsed = parsePeriodLabel(periodLabel);
+  if (!parsed) return fallback;
+  const m = parsed.monthIndex0; // 0=Jan..11=Dec
+  const qNum = m >= 3 && m <= 5 ? "1" : m >= 6 && m <= 8 ? "2" : m >= 9 && m <= 11 ? "3" : "4";
+  const qNameHints =
+    qNum === "1" ? ["q1", "apr-jun", "apr - jun"] :
+    qNum === "2" ? ["q2", "jul-sep", "jul - sep"] :
+    qNum === "3" ? ["q3", "oct-dec", "oct - dec"] :
+    ["q4", "jan-mar", "jan - mar"];
+
+  const match = quarters.find((q) => {
+    const label = String(q.quarter || "").toLowerCase();
+    return qNameHints.some((hint) => label.includes(hint)) || label.trim() === qNum;
+  });
+  if (!match) return fallback;
+  const pref = String(match.preference || "").toUpperCase();
+  if (pref.includes("QUARTER") || pref.includes("QRMP")) return "QRMP";
+  if (pref.includes("MONTH")) return "MONTHLY";
+  return fallback;
 }
 
 export interface ReconcileGstinsResult {
@@ -180,6 +209,7 @@ export async function reconcileGstinsWithPortal(params: {
       syncedGstins++;
 
       // Auto-sync QRMP vs Monthly filing preference for Regular taxpayers (cached 24h)
+      let prefQuarters: Array<{ quarter: string; preference: string }> | undefined;
       if (tgt.record.registrationType !== "COMPOSITION") {
         const prefKey = `PREF:${tgt.record.gstin}:${fy}`;
         let prefRes = forceRefresh ? null : (await getGstApiCache<any>(firmId, prefKey))?.data;
@@ -195,6 +225,9 @@ export async function reconcileGstinsWithPortal(params: {
         }
         if (prefRes?.success && prefRes.filingFrequency) {
           tgt.record.filingFrequency = prefRes.filingFrequency;
+        }
+        if (Array.isArray(prefRes?.quarters)) {
+          prefQuarters = prefRes.quarters;
         }
       }
 
@@ -249,17 +282,25 @@ export async function reconcileGstinsWithPortal(params: {
       const isComposition = tgt.record.registrationType === "COMPOSITION";
       const expectedPeriods = getExpectedReturnPeriodsForFy(fy, now, tgt.record.registrationDate, isComposition);
       const newHistoryItems: any[] = [];
+      const recordedHistKeys = new Set<string>();
 
       for (const periodLabel of expectedPeriods) {
         const isPastPeriod = periodLabel.toLowerCase() !== activeCycle.periodLabel.toLowerCase();
-        const expectedKinds = getExpectedReturnKindsForPeriod(tgt.record, periodLabel);
+        const periodFreq =
+          tgt.record.registrationType === "COMPOSITION"
+            ? tgt.record.filingFrequency
+            : resolvePeriodFilingFrequency(periodLabel, tgt.record.filingFrequency === "QRMP" ? "QRMP" : "MONTHLY", prefQuarters);
+        const periodRecord = { ...tgt.record, filingFrequency: periodFreq };
+        const expectedKinds = getExpectedReturnKindsForPeriod(periodRecord, periodLabel);
         for (const kind of expectedKinds) {
           const filedInfo = kind === "PMT06" ? undefined : filedMap.get(`${kind}::${periodLabel.toLowerCase()}`);
           if (filedInfo) {
+            const returnType = kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08";
+            recordedHistKeys.add(`${returnType}::${periodLabel.toLowerCase()}`);
             newHistoryItems.push({
               gstin: tgt.record.gstin,
               period: periodLabel,
-              returnType: kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08",
+              returnType,
               arn: filedInfo.arn || "FILED",
               filingDate: filedInfo.dof || "",
               taxLiabilityCash: 0,
@@ -280,25 +321,27 @@ export async function reconcileGstinsWithPortal(params: {
             return String(t.period || "").toLowerCase() === periodLabel.toLowerCase();
           });
 
-          const dueDate = getStatutoryGstDueDate(periodLabel, kind, tgt.record);
+          const dueDate = getStatutoryGstDueDate(periodLabel, kind, periodRecord);
           const fee = computeSec47LateFee(dueDate, now);
 
           if (kind !== "PMT06") {
+            const returnType = kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08";
+            recordedHistKeys.add(`${returnType}::${periodLabel.toLowerCase()}`);
             newHistoryItems.push({
               gstin: tgt.record.gstin,
               period: periodLabel,
-              returnType: kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08",
+              returnType,
               arn: "",
               filingDate: "",
               taxLiabilityCash: 0,
               itcClaimed: 0,
-              delayDays: Math.max(1, fee.daysLate),
+              delayDays: fee.daysLate,
               lateFeePaid: 0,
             });
           }
 
           if (!exists) {
-            const title = buildGstTaskTitle(kind, tgt.record, isPastPeriod && fee.daysLate > 0);
+            const title = buildGstTaskTitle(kind, periodRecord, isPastPeriod && fee.daysLate > 0);
             const priority = computeGstTaskPriority(dueDate, now);
             const missingDocs =
               kind === "GSTR1"
@@ -337,14 +380,41 @@ export async function reconcileGstinsWithPortal(params: {
         }
       }
 
-      // Merge per-GSTIN history into GST_CLIENT_PROFILE so FY Matrix Grid has full ARN trail
+      // Include any filed returns from GSTN that weren't in expectedKinds (e.g. QRMP IFF or mid-year switch)
+      for (const filedInfo of filedMap.values()) {
+        const returnType =
+          filedInfo.kind === "GSTR1" ? "GSTR_1" :
+          filedInfo.kind === "GSTR3B" ? "GSTR_3B" :
+          filedInfo.kind === "CMP08" ? "CMP_08" : "GSTR_9";
+        const key = `${returnType}::${filedInfo.periodLabel.toLowerCase()}`;
+        if (!recordedHistKeys.has(key)) {
+          recordedHistKeys.add(key);
+          newHistoryItems.push({
+            gstin: tgt.record.gstin,
+            period: filedInfo.periodLabel,
+            returnType,
+            arn: filedInfo.arn || "FILED",
+            filingDate: filedInfo.dof || "",
+            taxLiabilityCash: 0,
+            itcClaimed: 0,
+            delayDays: 0,
+            lateFeePaid: 0,
+          });
+        }
+      }
+
+      // Merge per-GSTIN history into GST_CLIENT_PROFILE while preserving other FYs for the same GSTIN
+      const fyPeriodSet = new Set(getPeriodsForFy(fy).map((p) => p.toLowerCase()));
       const existingProf = profileMap.get(tgt.entityId) || {};
       const prevHist: any[] = Array.isArray(existingProf.gstHistory) ? existingProf.gstHistory : [];
-      const otherGstinHist = prevHist.filter((h) => {
+      const preservedHist = prevHist.filter((h) => {
         const hg = (h.gstin || "").trim().toUpperCase();
-        return hg && hg !== tgt.record.gstin;
+        if (hg && hg !== tgt.record.gstin) return true;
+        // Same GSTIN (or legacy untagged record): keep only periods outside the synced FY
+        const hp = String(h.period || "").trim().toLowerCase();
+        return hp && !fyPeriodSet.has(hp);
       });
-      const mergedHist = [...otherGstinHist, ...newHistoryItems];
+      const mergedHist = [...preservedHist, ...newHistoryItems];
       const updatedRecs = Array.isArray(existingProf.gstinRecords)
         ? existingProf.gstinRecords.map((r: any) =>
             String(r.gstin || "").trim().toUpperCase() === tgt.record.gstin

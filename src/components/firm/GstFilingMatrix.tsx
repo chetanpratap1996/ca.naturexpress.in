@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
+import { useDismissible } from "@/lib/hooks/useDismissible";
 import {
   FileSpreadsheet,
   Search,
@@ -18,6 +19,7 @@ import {
   Download,
   CalendarDays,
   ShieldAlert,
+  ChevronDown,
 } from "lucide-react";
 import {
   ComplianceTask,
@@ -39,6 +41,7 @@ import {
   computeSequentialBlockers,
   extractGstinFromTitle,
   getStatutoryGstDueDate,
+  isQuarterEndMonth,
   periodSortKey,
   resolveActiveGstCycle,
   resolveActiveGstinsForClient,
@@ -101,12 +104,25 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [showCreateMenu, setShowCreateMenu] = useState(false);
+  const createMenuRef = useRef<HTMLDivElement>(null);
+  useDismissible({
+    isOpen: showCreateMenu,
+    onClose: () => setShowCreateMenu(false),
+    containerRef: createMenuRef,
+  });
   const [baselineFiledUpTo, setBaselineFiledUpTo] = useState<string>("CURRENT_ONLY");
   const [viewMode, setViewMode] = useState<"TASKS" | "MATRIX" | "PIPELINE">("TASKS");
   const [isSyncingPortal, setIsSyncingPortal] = useState(false);
   const [showSyncMenu, setShowSyncMenu] = useState(false);
+  const syncMenuRef = useRef<HTMLDivElement>(null);
+  useDismissible({
+    isOpen: showSyncMenu,
+    onClose: () => setShowSyncMenu(false),
+    containerRef: syncMenuRef,
+  });
   const [syncScope, setSyncScope] = useState<"CURRENT_FY" | "LAST_2_FYS" | "LAST_3_FYS">("CURRENT_FY");
   const [forceLiveRefresh, setForceLiveRefresh] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [isRefreshingLocal, setIsRefreshingLocal] = useState(false);
   const [pipelinePeriod, setPipelinePeriod] = useState<string>(selectedPeriod || "");
   const [pipelineRows, setPipelineRows] = useState<any[]>([]);
@@ -185,6 +201,7 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
     const activeScope = overrideScope || syncScope;
     const fys = buildFyListForScope(selectedFy, activeScope);
     setShowSyncMenu(false);
+    setSyncError(null);
     setIsSyncingPortal(true);
     try {
       const { ok, data } = await gstFetchJson<any>("/api/gst/sync-portal", {
@@ -199,12 +216,18 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
         }),
       });
       if (!ok || !data?.success) {
-        toast.warning("GSTN Sync Warning", data?.error || "Could not fetch filing status from GSTN API.");
+        const msg = data?.error || "Could not fetch filing status from GSTN API.";
+        setSyncError(msg);
+        toast.warning("GSTN Sync Warning", msg);
         return;
       }
       if (data.syncedGstins === 0 && Array.isArray(data.errors) && data.errors.length > 0) {
+        setSyncError(data.errors[0]);
         toast.warning("GSTN API Notice", data.errors[0]);
         return;
+      }
+      if (Array.isArray(data.errors) && data.errors.length > 0) {
+        setSyncError(`Partial sync: ${data.errors[0]}`);
       }
       const backfilled = data.createdBacklogTasks || 0;
       toast.success(
@@ -214,15 +237,17 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
       if (onRefreshData) await onRefreshData();
       if (viewMode === "PIPELINE") await loadFirmPipeline();
     } catch (err: any) {
-      toast.error("Sync Error", err?.message || "Failed to sync from GSTN.");
+      const msg = err?.message || "Failed to sync from GSTN.";
+      setSyncError(msg);
+      toast.error("Sync Error", msg);
     } finally {
       setIsSyncingPortal(false);
     }
   };
 
-  // Filter GST tasks scoped to active client / GSTIN
+  // Filter GST tasks scoped to active client / GSTIN and deduplicate by (entity, gstin, returnKind, period)
   const gstTasks = useMemo(() => {
-    return tasks.filter((t) => {
+    const scoped = tasks.filter((t) => {
       if (t.category !== "GST") return false;
       if (selectedClient && !isFirmWideView) {
         if (t.entityId !== selectedClient.id) return false;
@@ -232,7 +257,32 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
       }
       return true;
     });
-  }, [tasks, selectedClient, selectedGstin, isFirmWideView]);
+
+    const scoreTask = (t: ComplianceTask) => {
+      let score = 0;
+      if (t.status === "FILED_AND_COMPLETED") score += 100;
+      if (t.arnNumber) score += 50;
+      if (t.isNilReturn || t.taxPayableAmount !== undefined || t.cashPaid !== undefined) score += 20;
+      if (t.gstin) score += 10;
+      return score;
+    };
+
+    const dedupMap = new Map<string, ComplianceTask>();
+    for (const t of scoped) {
+      const client = clients.find((c) => c.id === t.entityId);
+      const resolvedGstin = (extractGstinFromTitle(t.title) || t.gstin || client?.gstin || "").trim().toUpperCase();
+      const kind = canonicalizeReturnKind(t.title);
+      const kindKey = kind === "OTHER" ? `OTHER:${t.title.trim().toLowerCase()}` : kind;
+      const periodKey = (t.period || "").trim().toLowerCase();
+      const dedupKey = `${t.entityId}::${resolvedGstin}::${kindKey}::${periodKey}`;
+
+      const existing = dedupMap.get(dedupKey);
+      if (!existing || scoreTask(t) > scoreTask(existing)) {
+        dedupMap.set(dedupKey, t);
+      }
+    }
+    return Array.from(dedupMap.values());
+  }, [tasks, clients, selectedClient, selectedGstin, isFirmWideView]);
 
   const sequentialBlockers = useMemo(
     () => computeSequentialBlockers(gstTasks, clients),
@@ -429,7 +479,20 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
               </button>
             </div>
 
-            <div className="relative">
+            <div className="relative flex items-center" ref={syncMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateMenu(false);
+                  handleSyncGstnPortal();
+                }}
+                disabled={isSyncingPortal}
+                className="flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-l-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 transition cursor-pointer whitespace-nowrap disabled:opacity-60"
+                title={`One-click sync filed ARNs & unfiled return periods for FY ${selectedFy} from GST Portal`}
+              >
+                <Globe className={`w-3.5 h-3.5 shrink-0 ${isSyncingPortal ? "animate-spin" : ""}`} />
+                <span>{isSyncingPortal ? "Syncing GST Portal..." : "Sync GSTN Status"}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -437,11 +500,11 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
                   setShowSyncMenu((v) => !v);
                 }}
                 disabled={isSyncingPortal}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 transition cursor-pointer whitespace-nowrap"
-                title="Sync filed ARNs & unfiled return periods from GST Portal"
+                className="px-1.5 py-1.5 rounded-r-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 border border-l-0 border-indigo-200 text-indigo-800 transition cursor-pointer disabled:opacity-60"
+                title="Sync options (multi-FY & force refresh)"
+                aria-label="Sync options"
               >
-                <Globe className={`w-3.5 h-3.5 shrink-0 ${isSyncingPortal ? "animate-spin" : ""}`} />
-                <span>{isSyncingPortal ? "Syncing GST Portal..." : "Sync GSTN Status"}</span>
+                <ChevronDown className="w-3.5 h-3.5" />
               </button>
               {showSyncMenu && (
                 <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl ring-1 ring-slate-900/5 p-4 z-50 space-y-3.5">
@@ -503,7 +566,7 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
             </div>
 
             {selectedClient && !isFirmWideView && (
-              <div className="relative">
+              <div className="relative" ref={createMenuRef}>
                 <button
                   type="button"
                   onClick={() => {
@@ -643,6 +706,24 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
         </div>
       </div>
 
+      {syncError && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>GSTN Sync Notice:</strong> {syncError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncError(null)}
+            className="text-amber-700 hover:text-amber-900 font-semibold cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {viewMode === "MATRIX" ? (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
@@ -718,17 +799,31 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
                         {fyPeriods.map((period) => {
                           const pk = periodSortKey(period);
                           const isFuture = pk > activeCycleKey;
-                          const renderPill = (kind: "GSTR1" | "GSTR3B", shortLabel: string) => {
+                          const isQtrEnd = isQuarterEndMonth(period);
+                          const isComp = gstinRec.registrationType === "COMPOSITION";
+                          const isQrmp = !isComp && gstinRec.filingFrequency === "QRMP";
+
+                          const renderPill = (
+                            kind: "GSTR1" | "GSTR3B" | "CMP08" | "PMT06",
+                            shortLabel: string
+                          ) => {
                             const task = gTasks.find(
                               (t) =>
                                 canonicalizeReturnKind(t.title) === kind &&
                                 t.period.toLowerCase() === period.toLowerCase()
                             );
-                            const hist = gHist.find(
-                              (h: any) =>
-                                (kind === "GSTR1" ? h.returnType?.includes("1") : h.returnType?.includes("3B")) &&
-                                String(h.period || "").toLowerCase() === period.toLowerCase()
-                            );
+                            const hist = gHist.find((h: any) => {
+                              const rt = String(h.returnType || "").toUpperCase();
+                              const kindMatch =
+                                kind === "GSTR1"
+                                  ? rt.includes("1")
+                                  : kind === "GSTR3B"
+                                  ? rt.includes("3B")
+                                  : kind === "CMP08"
+                                  ? rt.includes("CMP") || rt.includes("08")
+                                  : false;
+                              return kindMatch && String(h.period || "").toLowerCase() === period.toLowerCase();
+                            });
                             const isFiled = task?.status === "FILED_AND_COMPLETED" || Boolean(hist?.arn);
                             const due = task?.dueDate || getStatutoryGstDueDate(period, kind, gstinRec);
                             const fee = computeSec47LateFee(due, now);
@@ -764,6 +859,50 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
                               </button>
                             );
                           };
+
+                          if (isComp) {
+                            return (
+                              <td key={period} className="px-1.5 py-2 text-center">
+                                {isQtrEnd ? (
+                                  <div className="inline-flex items-center gap-0.5">
+                                    {renderPill("CMP08", "CMP")}
+                                  </div>
+                                ) : (
+                                  <span
+                                    title={`${period}: N.A. (Composition files quarterly CMP-08)`}
+                                    className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-400"
+                                  >
+                                    N.A.
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          }
+
+                          const hasMonthlyData =
+                            gTasks.some(
+                              (t) =>
+                                (canonicalizeReturnKind(t.title) === "GSTR1" ||
+                                  canonicalizeReturnKind(t.title) === "GSTR3B") &&
+                                t.period.toLowerCase() === period.toLowerCase()
+                            ) ||
+                            gHist.some(
+                              (h: any) =>
+                                (String(h.returnType || "").includes("1") ||
+                                  String(h.returnType || "").includes("3B")) &&
+                                String(h.period || "").toLowerCase() === period.toLowerCase()
+                            );
+
+                          if (isQrmp && !isQtrEnd && !hasMonthlyData) {
+                            return (
+                              <td key={period} className="px-1.5 py-2 text-center">
+                                <div className="inline-flex items-center gap-0.5">
+                                  {renderPill("PMT06", "PMT")}
+                                </div>
+                              </td>
+                            );
+                          }
+
                           return (
                             <td key={period} className="px-1.5 py-2 text-center">
                               <div className="inline-flex items-center gap-0.5">

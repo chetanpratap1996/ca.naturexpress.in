@@ -1,10 +1,24 @@
 import { ClientEntity, ComplianceTask, WorkflowStatus } from "@/lib/types";
 import { STATUTORY_DEADLINES_MASTER } from "./master";
 import { StatutoryPenaltyEngine } from "./penaltyEngine";
+import {
+  resolveActiveGstCycle,
+  getCurrentIndianFy,
+  getExpectedReturnPeriodsForFy,
+  getExpectedReturnKindsForPeriod,
+  getStatutoryGstDueDate,
+  computeGstTaskPriority,
+  computeSec47LateFee,
+  buildGstTaskTitle,
+  isQuarterEndMonth,
+  periodSortKey,
+} from "@/lib/gst/gstComplianceEngine";
+import { resolveActiveGstinsForClient } from "@/lib/gst/gstComplianceEngine";
 
 /**
  * Generates an institutional-grade statutory compliance task schedule
  * dynamically customized to an assessee's Entity DNA.
+ * GST obligations are computed live from the actual current date — no hardcoded periods.
  */
 export function generateAnnualComplianceSchedule(
   client: ClientEntity,
@@ -20,76 +34,73 @@ export function generateAnnualComplianceSchedule(
   const turnover = client.turnoverCr || 5.0;
   const cleanId = client.id.replace(/[^a-zA-Z0-9]/g, "");
 
-  // 1. Multi-State GST Returns (GSTR-1 & GSTR-3B)
-  const gstinList = (client.gstinRecords && client.gstinRecords.length > 0)
-    ? client.gstinRecords
-    : client.gstin
-      ? [{ gstin: client.gstin, stateCode: client.gstin.slice(0, 2), stateName: "Primary State", filingFrequency: "MONTHLY" as const, status: "ACTIVE" as const }]
-      : [];
+  // ── 1. GST Returns — fully dynamic, respects Monthly / QRMP / Composition ──
+  const now = new Date();
+  const activeCycle = resolveActiveGstCycle(now);
+  const activeCycleKey = periodSortKey(activeCycle.periodLabel);
+  const fy = getCurrentIndianFy(now);
+  const activeGstins = resolveActiveGstinsForClient(client);
 
-  // Active Monthly GSTINs (Current Period: October 2026 / November 2026)
-  gstinList.forEach((g) => {
-    if (g.status === "ACTIVE") {
-      const gstinSuffix = g.gstin ? `-${g.gstin.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}` : g.stateCode ? `-${g.stateCode}` : "";
+  for (const g of activeGstins) {
+    const gstinSuffix = `-${g.gstin.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
+    const isComp = g.registrationType === "COMPOSITION";
 
-      // GSTR-1 Monthly (Due 11th Nov 2026 for Oct 2026)
-      tasks.push({
-        id: `TSK-GSTR1-${cleanId}${gstinSuffix}-OCT26`,
-        entityId,
-        entityName: `${entityName} (${g.stateName || g.stateCode})`,
-        groupId,
-        category: "GST",
-        title: `GSTR-1 Outward Supplies (${g.stateName || g.stateCode})`,
-        period: "October 2026",
-        dueDate: `${targetYear}-11-11`,
-        status: "DOCUMENTS_AWAITED",
-        assignedTo: article,
-        reviewedBy: partner,
-        priority: "CRITICAL",
-        penaltyRisk: turnover > 5 ? 10000 : 5000,
-        accruingDailyPenalty: 50,
-        missingDocumentsCount: 2,
-        missingDocumentsList: ["B2B Tax Invoices", "Sales Register & E-Way Bill Summary"],
-        chaseCount: 1,
-        lastChaseDate: `${targetYear}-11-05`,
-        pan,
-        gstin: g.gstin,
-        clientApprovalStatus: "PENDING",
-        penaltyNote: "Sec 47 Late Fee (₹50/day) capped by turnover slab"
-      });
+    // Get all periods for the FY up to and including the active cycle
+    const allPeriods = getExpectedReturnPeriodsForFy(fy, now, g.registrationDate, isComp);
 
-      // GSTR-3B Monthly (Due 20th Nov 2026 for Oct 2026)
-      tasks.push({
-        id: `TSK-GSTR3B-${cleanId}${gstinSuffix}-OCT26`,
-        entityId,
-        entityName: `${entityName} (${g.stateName || g.stateCode})`,
-        groupId,
-        category: "GST",
-        title: `GSTR-3B Tax Summary Return (${g.stateName || g.stateCode})`,
-        period: "October 2026",
-        dueDate: `${targetYear}-11-20`,
-        status: "DOCUMENTS_AWAITED",
-        assignedTo: article,
-        reviewedBy: partner,
-        priority: "CRITICAL",
-        penaltyRisk: turnover > 5 ? 10000 : 5000,
-        accruingDailyPenalty: 50,
-        missingDocumentsCount: 2,
-        missingDocumentsList: [
-          "Bank Statement (Oct 2026)",
-          "Purchase Register & GSTR-2B ITC Match"
-        ],
-        chaseCount: 1,
-        lastChaseDate: `${targetYear}-11-06`,
-        pan,
-        gstin: g.gstin,
-        taxPayableAmount: Math.round(turnover * 15000),
-        section50Interest: 450,
-        clientApprovalStatus: "PENDING",
-        penaltyNote: "Sec 47 Late Fee (₹50/day) + Sec 50(1) 18% p.a. Cash Interest"
-      });
+    for (const periodLabel of allPeriods) {
+      const pk = periodSortKey(periodLabel);
+      // Only generate tasks for periods that are due (not future)
+      if (pk > activeCycleKey) continue;
+
+      const kinds = getExpectedReturnKindsForPeriod(g, periodLabel);
+      for (const kind of kinds) {
+        // Skip PMT-06 — it's a payment not a task requiring document collection
+        if (kind === "PMT06") continue;
+
+        const dueDate = getStatutoryGstDueDate(periodLabel, kind, g);
+        const fee = computeSec47LateFee(dueDate, now);
+        const isPast = periodLabel.toLowerCase() !== activeCycle.periodLabel.toLowerCase();
+        const priority = computeGstTaskPriority(dueDate, now);
+        const title = buildGstTaskTitle(kind, g, isPast && fee.daysLate > 0);
+
+        const missingDocs =
+          kind === "GSTR1"
+            ? ["B2B Sales Invoices & E-way Bill Summary"]
+            : kind === "CMP08"
+            ? ["Quarterly Turnover Summary & Exempt Sales Split"]
+            : [`Bank Statement (${periodLabel})`, "Purchase Register & GSTR-2B ITC Match"];
+
+        const periodKey = `${periodLabel.replace(/\s+/g, "")}`;
+        tasks.push({
+          id: `TSK-${kind}-${cleanId}${gstinSuffix}-${periodKey}`,
+          entityId,
+          entityName: `${entityName} (${g.stateName || g.stateCode})`,
+          groupId,
+          category: "GST",
+          title,
+          period: periodLabel,
+          dueDate,
+          status: "DOCUMENTS_AWAITED",
+          assignedTo: article,
+          reviewedBy: partner,
+          priority,
+          penaltyRisk: fee.lateFee,
+          accruingDailyPenalty: fee.dailyRate,
+          missingDocumentsCount: missingDocs.length,
+          missingDocumentsList: missingDocs,
+          chaseCount: 0,
+          pan,
+          gstin: g.gstin,
+          clientApprovalStatus: "PENDING",
+          penaltyNote:
+            kind === "GSTR3B"
+              ? "Sec 47 Late Fee (₹50/day) + Sec 50(1) 18% p.a. Cash Interest"
+              : "Sec 47 Late Fee (₹50/day) capped by turnover slab",
+        });
+      }
     }
-  });
+  }
 
   // 2. Direct Tax: Advance Tax Q3 (Due 15th Dec)
   tasks.push({
@@ -116,17 +127,42 @@ export function generateAnnualComplianceSchedule(
     penaltyNote: "Sec 208/211: Applicable if estimated tax > ₹10,000; Sec 234C 1%/month on deferment"
   });
 
-  // 3. TDS: Monthly Challan 281 & Quarterly Return Form 26Q
+  // 3. TDS: Monthly Challan 281 & Quarterly Return Form 26Q (computed dynamically from current date)
   if (client.tan || client.type === "PVT_LTD" || client.type === "PUBLIC_LTD" || client.type === "LLP" || turnover >= 1) {
+    const monthNames = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"
+    ];
+    // TDS deducted in month M is due on the 7th of M+1 (March due April 30)
+    const tdsDeductMonthDate = now.getDate() <= 7
+      ? new Date(now.getFullYear(), now.getMonth() - 1, 1)
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    const tdsMonthIdx = tdsDeductMonthDate.getMonth();
+    const tdsYear = tdsDeductMonthDate.getFullYear();
+    const tdsDueMonthDate = new Date(tdsYear, tdsMonthIdx + 1, tdsMonthIdx === 2 ? 30 : 7);
+    const tdsDueDateStr = `${tdsDueMonthDate.getFullYear()}-${String(tdsDueMonthDate.getMonth() + 1).padStart(2, "0")}-${String(tdsDueMonthDate.getDate()).padStart(2, "0")}`;
+    const tdsPeriodLabel = `${monthNames[tdsMonthIdx]} ${tdsYear}`;
+
+    // Latest completed/active quarter for Form 26Q
+    const m = now.getMonth(); // 0-11
+    const y = now.getFullYear();
+    const qtrInfo = m >= 9
+      ? { q: "Q2", label: `Q2 (Jul–Sep ${y})`, due: `${y}-10-31` }
+      : m >= 6
+      ? { q: "Q1", label: `Q1 (Apr–Jun ${y})`, due: `${y}-07-31` }
+      : m >= 3
+      ? { q: "Q4", label: `Q4 (Jan–Mar ${y})`, due: `${y}-05-31` }
+      : { q: "Q3", label: `Q3 (Oct–Dec ${y - 1})`, due: `${y}-01-31` };
+
     tasks.push({
-      id: `TSK-TDS-CHALLAN-${cleanId}`,
+      id: `TSK-TDS-CHALLAN-${cleanId}-${tdsYear}${String(tdsMonthIdx + 1).padStart(2, "0")}`,
       entityId,
       entityName,
       groupId,
       category: "TDS",
       title: "TDS Monthly Deposit Challan 281",
-      period: "October 2026",
-      dueDate: `${targetYear}-11-07`,
+      period: tdsPeriodLabel,
+      dueDate: tdsDueDateStr,
       status: "DOCUMENTS_AWAITED",
       assignedTo: article,
       reviewedBy: partner,
@@ -135,7 +171,7 @@ export function generateAnnualComplianceSchedule(
       accruingDailyPenalty: 0,
       missingDocumentsCount: 1,
       missingDocumentsList: ["Contractor & Salary TDS Deduction Register"],
-      chaseCount: 1,
+      chaseCount: 0,
       pan,
       tan: client.tan,
       taxPayableAmount: Math.round(turnover * 8000),
@@ -144,26 +180,26 @@ export function generateAnnualComplianceSchedule(
     });
 
     tasks.push({
-      id: `TSK-TDS-26Q-Q2-${cleanId}`,
+      id: `TSK-TDS-26Q-${qtrInfo.q}-${cleanId}`,
       entityId,
       entityName,
       groupId,
       category: "TDS",
-      title: "Quarterly TDS Return Form 26Q (Q2)",
-      period: "Q2 (Jul–Sep 2026)",
-      dueDate: `${targetYear}-10-31`,
-      status: "MANAGER_REVIEW",
+      title: `Quarterly TDS Return Form 26Q (${qtrInfo.q})`,
+      period: qtrInfo.label,
+      dueDate: qtrInfo.due,
+      status: "DOCUMENTS_AWAITED",
       assignedTo: article,
       reviewedBy: partner,
       priority: "HIGH",
       penaltyRisk: 10000,
       accruingDailyPenalty: 200,
-      missingDocumentsCount: 0,
-      missingDocumentsList: [],
+      missingDocumentsCount: 1,
+      missingDocumentsList: ["Quarterly TDS Challans & Deductee PAN Summary"],
       chaseCount: 0,
       pan,
       tan: client.tan,
-      clientApprovalStatus: "APPROVED",
+      clientApprovalStatus: "PENDING",
       penaltyNote: "Sec 234E ₹200/day late fee capped at total TDS amount"
     });
   }

@@ -62,7 +62,10 @@ export const WorkloadMatrix: React.FC<WorkloadMatrixProps> = ({
               name: `${s.fullName} (${s.role === "MANAGING_PARTNER" ? "Partner" : s.role === "PAID_CHARTERED_ACCOUNTANT" ? "CA" : s.competencyTier >= 3 ? "Senior Associate" : "Associate"})`,
               role: s.role === "MANAGING_PARTNER" ? "Managing Partner (FCA)" : s.role === "PAID_CHARTERED_ACCOUNTANT" ? "Senior Paid CA" : s.competencyTier >= 3 ? "Senior Associate" : "Associate",
             }));
-          if (active.length > 0) setDynamicStaffList(active);
+          if (active.length > 0) {
+            setDynamicStaffList(active);
+            setTargetArticle(active[0].name);
+          }
         }
       })
       .catch((err) => console.warn("Workload staff fetch error:", err));
@@ -382,7 +385,7 @@ export const WorkloadMatrix: React.FC<WorkloadMatrixProps> = ({
                   onChange={(e) => setTargetArticle(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:border-purple-500 cursor-pointer"
                 >
-                  {DEFAULT_STAFF_MEMBERS.map((s) => (
+                  {(dynamicStaffList.length > 0 ? dynamicStaffList : DEFAULT_STAFF_MEMBERS).map((s) => (
                     <option key={s.name} value={s.name}>
                       {s.name} — {s.role.split("(")[0]}
                     </option>

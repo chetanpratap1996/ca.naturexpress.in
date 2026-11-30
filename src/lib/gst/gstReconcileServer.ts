@@ -22,6 +22,7 @@ import {
   getExpectedReturnKindsForPeriod,
   getExpectedReturnPeriodsForFy,
   getStatutoryGstDueDate,
+  isQuarterEndMonth,
   parsePeriodLabel,
   resolveActiveGstCycle,
   taskMatchesGstin,
@@ -63,6 +64,8 @@ export interface ReconcileGstinsResult {
   syncedGstins: number;
   updatedTasks: number;
   createdBacklogTasks: number;
+  cleanedTasks: number;
+  filedInHistory: number;
   creditsRemaining?: number | null;
   cacheHits?: number;
   errors: string[];
@@ -161,6 +164,8 @@ export async function reconcileGstinsWithPortal(params: {
   let syncedGstins = 0;
   let updatedTasks = 0;
   let createdBacklogTasks = 0;
+  let cleanedTasks = 0;
+  let filedInHistory = 0;
   let cacheHits = 0;
   let latestCreditsRemaining: number | null = null;
   const errors: string[] = [];
@@ -212,15 +217,17 @@ export async function reconcileGstinsWithPortal(params: {
       let prefQuarters: Array<{ quarter: string; preference: string }> | undefined;
       if (tgt.record.registrationType !== "COMPOSITION") {
         const prefKey = `PREF:${tgt.record.gstin}:${fy}`;
-        let prefRes = forceRefresh ? null : (await getGstApiCache<any>(firmId, prefKey))?.data;
+        const cachedPref = forceRefresh ? null : (await getGstApiCache<any>(firmId, prefKey))?.data;
+        // Ignore stale cache entries from before filing_preference was parsed (quarters: [])
+        let prefRes = cachedPref && Array.isArray(cachedPref.quarters) && cachedPref.quarters.length > 0 ? cachedPref : null;
         if (!prefRes) {
           prefRes = await lookupFilingPreference(tgt.record.gstin, fy).catch(() => null);
-          if (prefRes?.success) {
+          if (prefRes?.success && Array.isArray(prefRes.quarters) && prefRes.quarters.length > 0) {
             await setGstApiCache(firmId, prefKey, prefRes, GST_CACHE_TTL.PREFERENCE_MS, tgt.entityId);
-            if (typeof prefRes.creditsRemaining === "number") {
-              latestCreditsRemaining = prefRes.creditsRemaining;
-              await recordGstApiCredits(firmId, prefRes.creditsRemaining);
-            }
+          }
+          if (typeof prefRes?.creditsRemaining === "number") {
+            latestCreditsRemaining = prefRes.creditsRemaining;
+            await recordGstApiCredits(firmId, prefRes.creditsRemaining);
           }
         }
         if (prefRes?.success && prefRes.filingFrequency) {
@@ -291,12 +298,43 @@ export async function reconcileGstinsWithPortal(params: {
             ? tgt.record.filingFrequency
             : resolvePeriodFilingFrequency(periodLabel, tgt.record.filingFrequency === "QRMP" ? "QRMP" : "MONTHLY", prefQuarters);
         const periodRecord = { ...tgt.record, filingFrequency: periodFreq };
+
+        // Self-heal: if this period is QRMP (non-quarter-end) or COMPOSITION (non-quarter-end),
+        // clean up any unfiled monthly GSTR-1 / GSTR-3B tasks that were erroneously generated earlier.
+        if ((periodFreq === "QRMP" || isComposition) && !isQuarterEndMonth(periodLabel)) {
+          const staleTasks = taskRows.filter((t: any) => {
+            if (t.entity_id !== tgt.entityId) return false;
+            if (t.status === "FILED_AND_COMPLETED") return false;
+            if (!taskMatchesGstin({ gstin: metaGstinByTask.get(t.id), title: t.title }, tgt.record.gstin, tgt.primaryGstin)) {
+              return false;
+            }
+            const k = canonicalizeReturnKind(t.title);
+            if (k !== "GSTR1" && k !== "GSTR3B") return false;
+            return String(t.period || "").toLowerCase() === periodLabel.toLowerCase();
+          });
+          for (const st of staleTasks) {
+            await pool.query("DELETE FROM public.compliance_tasks WHERE id = $1 AND firm_id = $2", [st.id, firmId]);
+            await pool.query(
+              "DELETE FROM public.firm_workspace_records WHERE firm_id = $1 AND record_type = 'GST_FILING_METADATA' AND payload->>'taskId' = $2",
+              [firmId, st.id]
+            );
+            const idx = taskRows.indexOf(st);
+            if (idx >= 0) taskRows.splice(idx, 1);
+            cleanedTasks++;
+          }
+        }
+
         const expectedKinds = getExpectedReturnKindsForPeriod(periodRecord, periodLabel);
         for (const kind of expectedKinds) {
-          const filedInfo = kind === "PMT06" ? undefined : filedMap.get(`${kind}::${periodLabel.toLowerCase()}`);
+          // PMT-06 is a monthly payment challan (not a GSTN /returns filing and carries no Sec 47 late fee);
+          // do not auto-backfill un-reconcilable overdue PMT-06 tasks.
+          if (kind === "PMT06") continue;
+
+          const filedInfo = filedMap.get(`${kind}::${periodLabel.toLowerCase()}`);
           if (filedInfo) {
             const returnType = kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08";
             recordedHistKeys.add(`${returnType}::${periodLabel.toLowerCase()}`);
+            filedInHistory++;
             newHistoryItems.push({
               gstin: tgt.record.gstin,
               period: periodLabel,
@@ -324,21 +362,19 @@ export async function reconcileGstinsWithPortal(params: {
           const dueDate = getStatutoryGstDueDate(periodLabel, kind, periodRecord);
           const fee = computeSec47LateFee(dueDate, now);
 
-          if (kind !== "PMT06") {
-            const returnType = kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08";
-            recordedHistKeys.add(`${returnType}::${periodLabel.toLowerCase()}`);
-            newHistoryItems.push({
-              gstin: tgt.record.gstin,
-              period: periodLabel,
-              returnType,
-              arn: "",
-              filingDate: "",
-              taxLiabilityCash: 0,
-              itcClaimed: 0,
-              delayDays: fee.daysLate,
-              lateFeePaid: 0,
-            });
-          }
+          const returnType = kind === "GSTR1" ? "GSTR_1" : kind === "GSTR3B" ? "GSTR_3B" : "CMP_08";
+          recordedHistKeys.add(`${returnType}::${periodLabel.toLowerCase()}`);
+          newHistoryItems.push({
+            gstin: tgt.record.gstin,
+            period: periodLabel,
+            returnType,
+            arn: "",
+            filingDate: "",
+            taxLiabilityCash: 0,
+            itcClaimed: 0,
+            delayDays: fee.daysLate,
+            lateFeePaid: 0,
+          });
 
           if (!exists) {
             const title = buildGstTaskTitle(kind, periodRecord, isPastPeriod && fee.daysLate > 0);
@@ -346,8 +382,6 @@ export async function reconcileGstinsWithPortal(params: {
             const missingDocs =
               kind === "GSTR1"
                 ? ["B2B Sales Invoices & E-way Bill Summary"]
-                : kind === "PMT06"
-                ? ["35% Fixed-Sum / Self-Assessment Challan Check"]
                 : kind === "CMP08"
                 ? ["Quarterly Turnover Summary & Exempt Sales Split"]
                 : [`Bank Statement (${periodLabel})`, "Purchase Register & GSTR-2B ITC Match"];
@@ -422,6 +456,12 @@ export async function reconcileGstinsWithPortal(params: {
               : r
           )
         : existingProf.gstinRecords;
+      const syncedEntityFreq =
+        tgt.record.registrationType === "COMPOSITION"
+          ? "COMPOSITION"
+          : tgt.record.gstin === tgt.primaryGstin || !tgt.primaryGstin
+          ? tgt.record.filingFrequency
+          : existingProf.gstFilingFrequency;
       await upsertWorkspaceRecord({
         firmId,
         entityId: tgt.entityId,
@@ -431,6 +471,7 @@ export async function reconcileGstinsWithPortal(params: {
         payload: {
           ...existingProf,
           entityId: tgt.entityId,
+          ...(syncedEntityFreq ? { gstFilingFrequency: syncedEntityFreq } : {}),
           ...(updatedRecs ? { gstinRecords: updatedRecs } : {}),
           gstHistory: mergedHist,
         },
@@ -438,6 +479,7 @@ export async function reconcileGstinsWithPortal(params: {
       profileMap.set(tgt.entityId, {
         ...existingProf,
         entityId: tgt.entityId,
+        ...(syncedEntityFreq ? { gstFilingFrequency: syncedEntityFreq } : {}),
         ...(updatedRecs ? { gstinRecords: updatedRecs } : {}),
         gstHistory: mergedHist,
       });
@@ -448,6 +490,8 @@ export async function reconcileGstinsWithPortal(params: {
     syncedGstins,
     updatedTasks,
     createdBacklogTasks,
+    cleanedTasks,
+    filedInHistory,
     creditsRemaining: latestCreditsRemaining,
     cacheHits,
     errors,

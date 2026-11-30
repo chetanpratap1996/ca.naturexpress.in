@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { lookupGstin } from "@/lib/gst/gstinApiClient";
+import { lookupFilingPreference, lookupGstin } from "@/lib/gst/gstinApiClient";
+import { getCurrentIndianFy } from "@/lib/gst/gstComplianceEngine";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
 import { parseCinStrict } from "@/lib/intelligence/registry/mcaEngine";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
@@ -140,7 +141,10 @@ export async function POST(request: NextRequest) {
       snapshot.stateCode = validation.stateCode || cleanGstin.substring(0, 2);
       snapshot.stateName = validation.stateName || "";
 
-      const gstResult = await lookupGstin(cleanGstin);
+      const [gstResult, prefResult] = await Promise.all([
+        lookupGstin(cleanGstin),
+        lookupFilingPreference(cleanGstin, getCurrentIndianFy()).catch(() => null),
+      ]);
       if (gstResult.success && gstResult.data) {
         const d = gstResult.data;
         snapshot.source = "GSTIN";
@@ -154,9 +158,15 @@ export async function POST(request: NextRequest) {
         snapshot.businessConstitution = d.businessConstitution || "";
         snapshot.taxpayerType = d.taxpayerType;
         snapshot.blockStatus = d.blockStatus;
-        snapshot.creditsRemaining = gstResult.creditsRemaining;
+        snapshot.creditsRemaining = prefResult?.creditsRemaining ?? gstResult.creditsRemaining;
         snapshot.entityType = mapGstConstitutionToEntityType(d.taxpayerType, d.businessConstitution, d.legalName, snapshot.pan);
-        snapshot.gstFilingFrequency = inferGstFilingFrequency(d.taxpayerType);
+        const inferred = inferGstFilingFrequency(d.taxpayerType);
+        snapshot.gstFilingFrequency =
+          inferred === "COMPOSITION"
+            ? "COMPOSITION"
+            : prefResult?.success && prefResult.filingFrequency
+            ? prefResult.filingFrequency
+            : inferred;
         // Address assembly — prefer full address from API
         const ad = d.addressDetails;
         const parts = [

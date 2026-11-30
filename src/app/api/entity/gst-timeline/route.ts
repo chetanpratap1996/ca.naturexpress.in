@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { lookupGstReturns, normalizeGstReturnRecords } from "@/lib/gst/gstinApiClient";
+import { lookupFilingPreference, lookupGstReturns, normalizeGstReturnRecords } from "@/lib/gst/gstinApiClient";
 import { validateGstinDetailed } from "@/lib/gst/gstinChecksum";
 import { enforceApiRole } from "@/lib/auth/serverAuth";
 
@@ -175,11 +175,13 @@ export async function POST(request: NextRequest) {
     return `${y - 1}-${String(y).slice(-2)}`;
   })();
 
-  // Fetch returns for current + previous FY
-  const [currentYearData, prevYearData] = await Promise.all([
+  // Fetch returns for current + previous FY, plus filing preference
+  const [currentYearData, prevYearData, prefData] = await Promise.all([
     lookupGstReturns(cleanGstin, currentFY),
     lookupGstReturns(cleanGstin, prevFY),
+    lookupFilingPreference(cleanGstin, currentFY).catch(() => null),
   ]);
+  const isQrmp = prefData?.success && prefData.filingFrequency === "QRMP";
 
   if (currentYearData?.success === false && prevYearData?.success === false) {
     return NextResponse.json(
@@ -233,8 +235,10 @@ export async function POST(request: NextRequest) {
     // Due dates for this period's filings
     const dueMonth = month === 12 ? 1 : month + 1;
     const dueYear = month === 12 ? year + 1 : year;
-    const gstr3bDue = new Date(dueYear, dueMonth - 1, GST_DUE_DAY.GSTR3B);
+    const gstr3bDueDay = isQrmp ? 24 : GST_DUE_DAY.GSTR3B;
+    const gstr3bDue = new Date(dueYear, dueMonth - 1, gstr3bDueDay);
     const isFuture = now < gstr3bDue;
+    const isQtrEnd = [3, 6, 9, 12].includes(month);
 
     const g1Key = `GSTR1__${periodKey}`;
     const g3bKey = `GSTR3B__${periodKey}`;
@@ -250,6 +254,11 @@ export async function POST(request: NextRequest) {
       gstr1Status = "FUTURE";
       gstr3bStatus = "FUTURE";
       futureCount++;
+    } else if (isQrmp && !isQtrEnd && !g1Data?.arn && !g3bData?.arn) {
+      // QRMP M1/M2 months do not have monthly GSTR-1/GSTR-3B returns
+      gstr1Status = "NOT_APPLICABLE";
+      gstr3bStatus = "NOT_APPLICABLE";
+      // Do NOT increment notFiled — these are not obligations
     } else {
       // GSTR-1
       if (g1Data && g1Data.arn && g1Data.status !== "NOT_FILED") {

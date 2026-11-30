@@ -33,6 +33,8 @@ interface GstReturnMonth {
   gstr3bStatus: FilingStatus;
   gstr1FilingDate?: string;
   gstr3bFilingDate?: string;
+  gstr1Arn?: string;
+  gstr3bArn?: string;
   delayDaysGstr1: number;
   delayDaysGstr3b: number;
   lateFeeRisk: "NIL" | "LOW" | "HIGH";
@@ -125,21 +127,23 @@ const HEALTH_CONFIG = {
 
 function getStatusDot(status: FilingStatus): string {
   switch (status) {
-    case "FILED_ON_TIME": return "bg-emerald-500";
-    case "FILED_LATE":    return "bg-amber-400";
-    case "NOT_FILED":     return "bg-rose-500";
-    case "FUTURE":        return "bg-slate-200";
-    default:              return "bg-slate-300";
+    case "FILED_ON_TIME":   return "bg-emerald-500";
+    case "FILED_LATE":      return "bg-amber-400";
+    case "NOT_FILED":       return "bg-rose-500";
+    case "FUTURE":          return "bg-slate-200";
+    case "NOT_APPLICABLE":  return "bg-slate-100";
+    default:                return "bg-slate-200";
   }
 }
 
 function getStatusLabel(status: FilingStatus): string {
   switch (status) {
-    case "FILED_ON_TIME": return "On-Time";
-    case "FILED_LATE":    return "Late";
-    case "NOT_FILED":     return "Missing";
-    case "FUTURE":        return "Upcoming";
-    default:              return "N/A";
+    case "FILED_ON_TIME":   return "On-Time";
+    case "FILED_LATE":      return "Late";
+    case "NOT_FILED":       return "Missing";
+    case "FUTURE":          return "Upcoming";
+    case "NOT_APPLICABLE":  return "N/A (QRMP)";
+    default:                return "N/A";
   }
 }
 
@@ -245,13 +249,13 @@ export const EntityIntelligenceBox: React.FC<EntityIntelligenceBoxProps> = ({
   const handleConfirmAndFill = useCallback(() => {
     if (!snapshot) return;
     const normalizedHistory: GstComplianceHistoryItem[] = (timeline?.timeline || [])
-      .filter((m) => m.gstr3bStatus !== "FUTURE")
+      .filter((m) => m.gstr3bStatus !== "FUTURE" && m.gstr3bStatus !== "NOT_APPLICABLE")
       .slice(-12)
       .reverse()
       .map((m) => ({
         period: m.period,
         returnType: "GSTR_3B",
-        arn: m.gstr3bStatus === "NOT_FILED" ? "" : "FILED",
+        arn: m.gstr3bStatus === "NOT_FILED" ? "" : (m.gstr3bArn || "FILED"),
         filingDate: m.gstr3bFilingDate || "",
         taxLiabilityCash: 0,
         itcClaimed: 0,
@@ -580,7 +584,7 @@ export const EntityIntelligenceBox: React.FC<EntityIntelligenceBoxProps> = ({
                           className="flex flex-col items-center gap-0.5 cursor-default group"
                         >
                           <div className={`w-full h-5 rounded-md ${getStatusDot(m.gstr3bStatus)} opacity-90 group-hover:opacity-100 transition relative`}>
-                            {m.lateFeeRisk === "HIGH" && m.gstr3bStatus !== "FUTURE" && (
+                            {m.lateFeeRisk === "HIGH" && m.gstr3bStatus !== "FUTURE" && m.gstr3bStatus !== "NOT_APPLICABLE" && (
                               <div className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-rose-600 rounded-full border border-white" />
                             )}
                           </div>
@@ -595,6 +599,7 @@ export const EntityIntelligenceBox: React.FC<EntityIntelligenceBoxProps> = ({
                       <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-amber-400 inline-block" />Late</span>
                       <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-rose-500 inline-block" />Missing</span>
                       <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-slate-200 inline-block" />Upcoming</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-slate-100 border border-slate-200 inline-block" />N/A (QRMP M1/M2)</span>
                     </div>
                   </div>
 

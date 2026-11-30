@@ -97,6 +97,8 @@ export async function POST(req: NextRequest) {
       let totalSynced = 0;
       let totalUpdated = 0;
       let totalBacklog = 0;
+      let totalCleaned = 0;
+      let totalFiledInHistory = 0;
       let totalCacheHits = 0;
       let latestCredits: number | null = null;
       const allErrors: string[] = [];
@@ -112,6 +114,8 @@ export async function POST(req: NextRequest) {
         totalSynced = Math.max(totalSynced, res.syncedGstins);
         totalUpdated += res.updatedTasks;
         totalBacklog += res.createdBacklogTasks;
+        totalCleaned += res.cleanedTasks || 0;
+        totalFiledInHistory += res.filedInHistory || 0;
         totalCacheHits += res.cacheHits || 0;
         if (typeof res.creditsRemaining === "number") {
           latestCredits = res.creditsRemaining;
@@ -142,6 +146,8 @@ export async function POST(req: NextRequest) {
         syncedGstins: totalSynced,
         updatedTasks: totalUpdated,
         createdBacklogTasks: totalBacklog,
+        cleanedTasks: totalCleaned,
+        filedInHistory: totalFiledInHistory,
         cacheHits: totalCacheHits,
         creditsRemaining: latestCredits,
         fysSynced: fys,
@@ -232,6 +238,7 @@ export async function POST(req: NextRequest) {
           const kinds = getExpectedReturnKindsForPeriod(rec, periodLabel);
 
           for (const kind of kinds) {
+            if (kind === "PMT06" && isPastPeriod) continue;
             if (isFiledByBaseline) {
               if (kind !== "PMT06") {
                 mergedHist.push({

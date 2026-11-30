@@ -453,7 +453,13 @@ export async function lookupFilingPreference(rawGstin: string, fy?: string): Pro
     return { success: false, error: resJson?.error || "Filing preference lookup failed.", creditsRemaining: resJson?.creditsRemaining };
   }
 
-  const rawQuarters: any[] = resJson.preferences || resJson.data?.preferences || resJson.quarters || [];
+  const rawQuarters: any[] =
+    resJson.filing_preference ||
+    resJson.data?.filing_preference ||
+    resJson.preferences ||
+    resJson.data?.preferences ||
+    resJson.quarters ||
+    [];
   const quarters = Array.isArray(rawQuarters)
     ? rawQuarters.map((q) => ({
         quarter: String(q.quarter || q.period || ""),
@@ -465,8 +471,12 @@ export async function lookupFilingPreference(rawGstin: string, fy?: string): Pro
     ? quarters[quarters.length - 1].preference
     : String(resJson.preference || resJson.data?.preference || "").toUpperCase();
 
-  const filingFrequency: "MONTHLY" | "QRMP" =
-    latestPref.includes("QUARTER") || latestPref.includes("QRMP") ? "QRMP" : "MONTHLY";
+  let filingFrequency: "MONTHLY" | "QRMP" | undefined;
+  if (latestPref.includes("QUARTER") || latestPref.includes("QRMP")) {
+    filingFrequency = "QRMP";
+  } else if (latestPref.includes("MONTH")) {
+    filingFrequency = "MONTHLY";
+  }
 
   return {
     success: true,

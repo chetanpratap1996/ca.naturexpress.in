@@ -230,12 +230,14 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
         setSyncError(`Partial sync: ${data.errors[0]}`);
       }
       const backfilled = data.createdBacklogTasks || 0;
-      toast.success(
-        "GSTN Status Reconciled",
-        `Checked ${data.syncedGstins} GSTIN(s) (${fys.join(", ")}) • Marked ${data.updatedTasks} filed • Backfilled ${backfilled} unfiled return(s).`
-      );
+      const cleaned = data.cleanedTasks || 0;
+      const filedCount = Math.max(Number(data.updatedTasks || 0), Number(data.filedInHistory || 0));
       if (onRefreshData) await onRefreshData();
       if (viewMode === "PIPELINE") await loadFirmPipeline();
+      toast.success(
+        "GSTN Status Reconciled",
+        `Checked ${data.syncedGstins} GSTIN(s) (${fys.join(", ")}) • ${filedCount} filed • ${backfilled} unfiled${cleaned > 0 ? ` • Cleaned ${cleaned} stale` : ""}.`
+      );
     } catch (err: any) {
       const msg = err?.message || "Failed to sync from GSTN.";
       setSyncError(msg);
@@ -832,7 +834,10 @@ export const GstFilingMatrix: React.FC<GstFilingMatrixProps> = ({
 
                             let cls = "bg-slate-100 text-slate-400";
                             let tip = `${period} ${kind}: Future / N.A.`;
-                            if (isFiled) {
+                            if (kind === "PMT06" && !task && !isFuture) {
+                              cls = "bg-slate-100 text-slate-500 border border-slate-200";
+                              tip = `${period} PMT-06: QRMP M1/M2 (Optional IFF / Challan — no GSTR-1/3B return due)`;
+                            } else if (isFiled) {
                               cls = "bg-emerald-100 text-emerald-800 border border-emerald-300";
                               tip = `${period} ${kind}: FILED${task?.arnNumber || hist?.arn ? ` (ARN: ${task?.arnNumber || hist?.arn})` : ""}`;
                             } else if (isOverdue) {

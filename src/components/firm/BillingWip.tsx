@@ -58,19 +58,7 @@ export interface WipJobItem {
   status: "READY_FOR_BILLING" | "IN_PROGRESS";
 }
 
-export const DEFAULT_WIP_JOBS: WipJobItem[] = [
-  {
-    id: "WIP-01",
-    entityName: "Pratwi Solutions Private Limited",
-    clientPan: "AANCP9915B",
-    serviceTitle: "ITR-6 Corporate Compliance & MCA AOC-4 Advisory",
-    assignedStaff: "Kriti Jain (Article)",
-    hoursSpent: 12.0,
-    estimatedFee: 18500,
-    completionDate: "2026-11-20",
-    status: "READY_FOR_BILLING"
-  }
-];
+export const DEFAULT_WIP_JOBS: WipJobItem[] = [];
 
 interface BillingWipProps {
   invoices: InvoiceItem[];

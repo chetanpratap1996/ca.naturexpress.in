@@ -29,6 +29,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 function getPortalUrl(portalType?: string): string {
   switch (portalType) {
     case "GST":
+    case "GST_DEDUCTOR":
       return "https://services.gst.gov.in/services/login";
     case "INCOME_TAX":
       return "https://eportal.incometax.gov.in/iec/foservices/#/login";

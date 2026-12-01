@@ -654,6 +654,7 @@ export const Gstr2bReconciler: React.FC = () => {
       else if (filterStatus === "SEC_17_5") matchesFilter = isBlockedEff;
       else if (filterStatus === "RULE_37A") matchesFilter = r.rule37aRisk;
       else if (filterStatus === "HELD") matchesFilter = r.manualOverride === "HOLD_NEXT_PERIOD";
+      else if (filterStatus === "AMENDED") matchesFilter = Boolean(r.isAmended || r.sectionSource === "B2BA" || r.sectionSource === "CDNRA");
 
       const q = search.toLowerCase();
       const matchesSearch =
@@ -1474,6 +1475,11 @@ export const Gstr2bReconciler: React.FC = () => {
                       ).length,
                     },
                     { id: "RULE_37A", label: "Rule 37A", count: recoReport.records.filter((r) => r.rule37aRisk).length },
+                    {
+                      id: "AMENDED",
+                      label: "Amended (2B)",
+                      count: recoReport.records.filter((r) => r.isAmended || r.sectionSource === "B2BA" || r.sectionSource === "CDNRA").length,
+                    },
                   ].map((f) => (
                     <button
                       key={f.id}
@@ -1542,6 +1548,11 @@ export const Gstr2bReconciler: React.FC = () => {
                                   RCM 4(A)(3)
                                 </span>
                               )}
+                              {(r.isAmended || r.sectionSource === "B2BA" || r.sectionSource === "CDNRA") && (
+                                <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-bold rounded">
+                                  AMENDED ({r.sectionSource || "B2BA"})
+                                </span>
+                              )}
                             </td>
 
                             <td className="p-3 font-mono text-[11px]">
@@ -1551,6 +1562,11 @@ export const Gstr2bReconciler: React.FC = () => {
                                   {r.gstr2bInvoiceNo || "MISSING"}
                                 </span>
                               </div>
+                              {r.originalInvoiceNumber && (
+                                <div className="text-[10px] text-amber-700">
+                                  Orig: {r.originalInvoiceNumber}{r.originalInvoiceDate ? ` (${r.originalInvoiceDate})` : ""}
+                                </div>
+                              )}
                               <div>
                                 <span className="text-slate-400 font-bold">BK: </span>
                                 <span className={r.booksInvoiceNo ? "text-slate-700" : "text-indigo-600"}>

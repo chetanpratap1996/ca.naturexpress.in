@@ -66,6 +66,33 @@ export interface Gstr1HsnSummaryRow {
   digitWarning?: string;
 }
 
+export interface Gstr1DocSeriesRow {
+  id: string;
+  docNum: number; // 1..12 official GSTN Table 13 document nature
+  docType: string;
+  fromSerial: string;
+  toSerial: string;
+  totalIssued: number;
+  cancelled: number;
+  netIssued: number;
+  source?: "AUTO" | "MANUAL";
+}
+
+export const GSTR1_DOC_TYPES: Array<{ docNum: number; label: string }> = [
+  { docNum: 1, label: "Invoices for outward supply" },
+  { docNum: 2, label: "Invoices for inward supply from unregistered person" },
+  { docNum: 3, label: "Revised Invoice" },
+  { docNum: 4, label: "Debit Note" },
+  { docNum: 5, label: "Credit Note" },
+  { docNum: 6, label: "Receipt Voucher" },
+  { docNum: 7, label: "Payment Voucher" },
+  { docNum: 8, label: "Refund Voucher" },
+  { docNum: 9, label: "Delivery Challan for job work" },
+  { docNum: 10, label: "Delivery Challan for supply on approval" },
+  { docNum: 11, label: "Delivery Challan in case of liquid gas" },
+  { docNum: 12, label: "Delivery Challan in cases other than by way of supply (excluding at S no. 9 to 11)" },
+];
+
 export interface Gstr1SummaryReport {
   gstin: string;
   returnPeriod: string;
@@ -95,6 +122,7 @@ export interface Gstr1SummaryReport {
     cancelled: number;
     netIssued: number;
   };
+  docSeries: Gstr1DocSeriesRow[];
   totals: {
     taxableValue: number;
     igst: number;
@@ -231,6 +259,7 @@ export class Gstr1Engine {
     turnoverCr: number;
     invoices: OutwardSalesInvoice[];
     b2clThresholdInr?: number; // ₹1,00,000 post Notification 12/2024
+    manualDocSeries?: Gstr1DocSeriesRow[];
   }): Gstr1SummaryReport {
     const supplierState = (params.gstin || "").substring(0, 2);
     const b2clLimit = params.b2clThresholdInr ?? 100000;
@@ -372,8 +401,47 @@ export class Gstr1Engine {
       hsnMap.set(hsnKey, hRow);
     }
 
+    const buildAutoDocRow = (docNum: number, list: OutwardSalesInvoice[]): Gstr1DocSeriesRow | null => {
+      if (list.length === 0) return null;
+      const docType = GSTR1_DOC_TYPES.find((d) => d.docNum === docNum)?.label || "Invoices for outward supply";
+      const rowSerials = list.map((i) => i.invoiceNumber).filter(Boolean);
+      const canc = list.filter((i) => i.status === "CANCELLED").length;
+      return {
+        id: `auto-doc-${docNum}`,
+        docNum,
+        docType,
+        fromSerial: rowSerials[0] || "-",
+        toSerial: rowSerials[rowSerials.length - 1] || "-",
+        totalIssued: list.length,
+        cancelled: canc,
+        netIssued: Math.max(0, list.length - canc),
+        source: "AUTO",
+      };
+    };
+
+    const outwardInvs = params.invoices.filter((i) => i.docType !== "CRN" && i.docType !== "DBN");
+    const debitNotes = params.invoices.filter((i) => i.docType === "DBN");
+    const creditNotes = params.invoices.filter((i) => i.docType === "CRN");
+
+    const autoDocSeries = [
+      buildAutoDocRow(1, outwardInvs),
+      buildAutoDocRow(4, debitNotes),
+      buildAutoDocRow(5, creditNotes),
+    ].filter((r): r is Gstr1DocSeriesRow => r !== null);
+
+    const manualSeries = Array.isArray(params.manualDocSeries)
+      ? params.manualDocSeries.map((r) => ({
+          ...r,
+          netIssued: Math.max(0, (Number(r.totalIssued) || 0) - (Number(r.cancelled) || 0)),
+          source: "MANUAL" as const,
+        }))
+      : [];
+
+    const docSeries = [...autoDocSeries, ...manualSeries];
+    const totalIssuedAll = docSeries.reduce((s, r) => s + (r.totalIssued || 0), 0);
+    const cancelledAll = docSeries.reduce((s, r) => s + (r.cancelled || 0), 0);
+    const netIssuedAll = docSeries.reduce((s, r) => s + (r.netIssued || 0), 0);
     const serials = params.invoices.map((i) => i.invoiceNumber).filter(Boolean);
-    const cancelledCount = params.invoices.filter((i) => i.status === "CANCELLED").length;
 
     return {
       gstin: params.gstin,
@@ -389,12 +457,13 @@ export class Gstr1Engine {
       nilExemptTotal: r2(nilExemptTotal),
       hsnSummary: Array.from(hsnMap.values()),
       docSummary: {
-        fromSerial: serials[0] || "-",
-        toSerial: serials[serials.length - 1] || "-",
-        totalIssued: params.invoices.length,
-        cancelled: cancelledCount,
-        netIssued: params.invoices.length - cancelledCount,
+        fromSerial: serials[0] || docSeries[0]?.fromSerial || "-",
+        toSerial: serials[serials.length - 1] || docSeries[0]?.toSerial || "-",
+        totalIssued: totalIssuedAll,
+        cancelled: cancelledAll,
+        netIssued: netIssuedAll,
       },
+      docSeries,
       totals: {
         taxableValue: r2(totTaxable),
         igst: r2(totIgst),
@@ -577,24 +646,30 @@ export class Gstr1Engine {
       : undefined;
 
     // Table 13: Documents issued during the tax period
-    const doc_issue = summary.docSummary.totalIssued > 0
+    const docGroups = new Map<number, { docTyp: string; rows: Gstr1DocSeriesRow[] }>();
+    for (const row of summary.docSeries || []) {
+      if ((row.totalIssued || 0) <= 0 && (row.cancelled || 0) <= 0) continue;
+      const existing = docGroups.get(row.docNum) || { docTyp: row.docType, rows: [] };
+      existing.rows.push(row);
+      docGroups.set(row.docNum, existing);
+    }
+
+    const doc_issue = docGroups.size > 0
       ? {
-          doc_det: [
-            {
-              doc_num: 1,
-              doc_typ: "Invoices for outward supply",
-              docs: [
-                {
-                  num: 1,
-                  from: summary.docSummary.fromSerial,
-                  to: summary.docSummary.toSerial,
-                  totnum: summary.docSummary.totalIssued,
-                  canc: summary.docSummary.cancelled,
-                  net_issue: summary.docSummary.netIssued,
-                },
-              ],
-            },
-          ],
+          doc_det: Array.from(docGroups.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([doc_num, grp]) => ({
+              doc_num,
+              doc_typ: grp.docTyp,
+              docs: grp.rows.map((r, i) => ({
+                num: i + 1,
+                from: r.fromSerial,
+                to: r.toSerial,
+                totnum: r.totalIssued,
+                canc: r.cancelled,
+                net_issue: r.netIssued,
+              })),
+            })),
         }
       : undefined;
 

@@ -185,6 +185,9 @@ export function parseOfficialGstr2bJson(jsonContent: string | object): Gstr2bPar
           itcAvailable,
           itcIneligibilityReason: inv.rsn || (!itcAvailable ? "Marked ITC Not Available (itcavl=N) in GSTR-2B" : undefined),
           sectionSource: isAmended ? "B2BA" : "B2B",
+          isAmended,
+          originalInvoiceNumber: isAmended ? String(inv.oinum || inv.orig_inv_no || "").trim() || undefined : undefined,
+          originalInvoiceDate: isAmended ? standardizeDate(inv.odt || inv.orig_inv_dt || "") || undefined : undefined,
         });
       }
     }
@@ -232,6 +235,9 @@ export function parseOfficialGstr2bJson(jsonContent: string | object): Gstr2bPar
           itcAvailable,
           itcIneligibilityReason: nt.rsn || (!itcAvailable ? "Marked ITC Not Available in GSTR-2B" : undefined),
           sectionSource: isAmended ? "CDNRA" : "CDNR",
+          isAmended,
+          originalInvoiceNumber: isAmended ? String(nt.ontnum || nt.orig_nt_num || "").trim() || undefined : undefined,
+          originalInvoiceDate: isAmended ? standardizeDate(nt.ontdt || nt.orig_nt_dt || "") || undefined : undefined,
         });
       }
     }

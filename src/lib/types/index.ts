@@ -188,6 +188,22 @@ export interface ClientEntity {
   paidUpCapitalCr?: number;
 }
 
+export type TaskWorkType =
+  | "STATUTORY_FILING"
+  | "GOVT_VISIT"
+  | "CLIENT_VISIT"
+  | "DRAFTING_NOTICE"
+  | "FOLLOW_UP"
+  | "OTHER";
+
+export interface TaskTimeLog {
+  id: string;
+  staffName: string;
+  minutes: number;
+  loggedAt: string;
+  notes?: string;
+}
+
 export interface ComplianceTask {
   id: string;
   entityId: string;
@@ -233,6 +249,12 @@ export interface ComplianceTask {
   reviewSubmittedAt?: string;
   activePrepDurationMinutes?: number;
   portalSessionMinutes?: number;
+  taskType?: "STATUTORY" | "MANUAL";
+  workType?: TaskWorkType;
+  totalMinutesSpent?: number;
+  timeLogs?: TaskTimeLog[];
+  createdByName?: string;
+  createdByRole?: string;
 }
 
 export interface NoticeRecord {
@@ -414,7 +436,7 @@ export interface DscRecord {
   tokenPin?: string;
 }
 
-export type PortalType = "GST" | "INCOME_TAX" | "MCA_V3" | "TRACES" | "EPFO" | "ESIC" | "ICEGATE" | "OTHER";
+export type PortalType = "GST" | "GST_DEDUCTOR" | "INCOME_TAX" | "MCA_V3" | "TRACES" | "EPFO" | "ESIC" | "ICEGATE" | "OTHER";
 
 export interface PortalCredential {
   id: string;

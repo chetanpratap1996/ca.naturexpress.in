@@ -46,6 +46,9 @@ export interface Gstr2bInvoice {
   itcAvailable: boolean;
   itcIneligibilityReason?: string;
   sectionSource?: "B2B" | "B2BA" | "CDNR" | "CDNRA" | "IMPG" | "IMPGSEZ" | "ISD" | "ISDA";
+  isAmended?: boolean;
+  originalInvoiceNumber?: string;
+  originalInvoiceDate?: string;
 }
 
 export interface BooksPurchaseInvoice {
@@ -94,6 +97,9 @@ export interface ReconciledRecord {
   itcAvailableIn2b: boolean;
   itcIneligibilityReason?: string;
   sectionSource?: string;
+  isAmended?: boolean;
+  originalInvoiceNumber?: string;
+  originalInvoiceDate?: string;
 
   // Books Data
   booksId?: string;
@@ -306,6 +312,12 @@ export class RecoMatcher {
         finalTrail += ` [PORTAL BLOCKED: ${g.itcIneligibilityReason || "itcavl=N"}]`;
         finalAction = "Marked ineligible by GSTN in GSTR-2B. Do not claim in Table 4(A)(5).";
       }
+      const isAmended = Boolean(g.isAmended || g.sectionSource === "B2BA" || g.sectionSource === "CDNRA");
+      if (isAmended) {
+        const origRef = g.originalInvoiceNumber ? ` (Orig: ${g.originalInvoiceNumber}${g.originalInvoiceDate ? ` dt ${g.originalInvoiceDate}` : ""})` : "";
+        finalTrail += ` [AMENDED IN 2B (${g.sectionSource || "B2BA"})${origRef}]`;
+        finalAction = "Amended bill in GSTR-2B: verify prior ITC claimed on original invoice and claim/reverse only net difference.";
+      }
 
       return {
         id: `REC-${b.id}-${g.id}`,
@@ -327,6 +339,9 @@ export class RecoMatcher {
         itcAvailableIn2b: g.itcAvailable !== false,
         itcIneligibilityReason: g.itcIneligibilityReason,
         sectionSource: g.sectionSource,
+        isAmended,
+        originalInvoiceNumber: g.originalInvoiceNumber,
+        originalInvoiceDate: g.originalInvoiceDate,
         booksId: b.id,
         booksInvoiceNo: b.invoiceNumber,
         booksDate: b.invoiceDate,
@@ -517,7 +532,8 @@ export class RecoMatcher {
           !matched2bIds.has(g.id) &&
           this.isSameCreditPolarity(g, b) &&
           cleanGstin(g.vendorGstin) === bGstin &&
-          this.normalizeInvoiceNumber(g.invoiceNumber) === bNormInv
+          (this.normalizeInvoiceNumber(g.invoiceNumber) === bNormInv ||
+            (g.originalInvoiceNumber ? this.normalizeInvoiceNumber(g.originalInvoiceNumber) === bNormInv : false))
       );
 
       if (match2b) {
@@ -615,6 +631,9 @@ export class RecoMatcher {
         itcAvailableIn2b: g.itcAvailable !== false,
         itcIneligibilityReason: g.itcIneligibilityReason,
         sectionSource: g.sectionSource,
+        isAmended: Boolean(g.isAmended || g.sectionSource === "B2BA" || g.sectionSource === "CDNRA"),
+        originalInvoiceNumber: g.originalInvoiceNumber,
+        originalInvoiceDate: g.originalInvoiceDate,
         booksTaxableValue: 0,
         booksIgst: 0,
         booksCgst: 0,

@@ -329,6 +329,7 @@ export function parseGstr2bExcelBuffer(buffer: ArrayBuffer): {
           : isIsd
           ? "ISD"
           : "B2B",
+        isAmended: upper.includes("B2BA") || upper.includes("CDNRA"),
       });
     }
   }

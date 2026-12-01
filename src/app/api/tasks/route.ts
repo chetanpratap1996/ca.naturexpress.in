@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
     const page = Math.max(1, parseInt(request.nextUrl.searchParams.get("page") || "1", 10) || 1);
     const offset = (page - 1) * limit;
 
-    const [{ rows: entRows }, { rows: taskRows }, { rows: userRows }, gstMetaRecs] = await Promise.all([
+    const [{ rows: entRows }, { rows: taskRows }, { rows: userRows }, gstMetaRecs, workMetaRecs] = await Promise.all([
       pool.query("SELECT id, entity_name, group_id FROM public.client_entities WHERE firm_id = $1 LIMIT 2000", [firmId]),
       auth.role === "CLIENT" && auth.clientEntityId && UUID_REGEX.test(auth.clientEntityId)
         ? pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 AND entity_id = $2 ORDER BY due_date ASC LIMIT $3 OFFSET $4", [
@@ -69,11 +69,16 @@ export async function GET(request: NextRequest) {
         : pool.query("SELECT * FROM public.compliance_tasks WHERE firm_id = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3", [firmId, limit, offset]),
       pool.query("SELECT id, full_name FROM public.users WHERE firm_id = $1 LIMIT 500", [firmId]),
       listWorkspaceRecords<any>(firmId, "GST_FILING_METADATA"),
+      listWorkspaceRecords<any>(firmId, "TASK_WORK_META"),
     ]);
 
     const gstMetaByTask = new Map<string, any>();
     for (const r of gstMetaRecs) {
       if (r.payload?.taskId) gstMetaByTask.set(r.payload.taskId, r.payload);
+    }
+    const workMetaByTask = new Map<string, any>();
+    for (const r of workMetaRecs) {
+      if (r.payload?.taskId) workMetaByTask.set(r.payload.taskId, r.payload);
     }
 
     const entityMap = new Map<string, { name: string; groupId: string }>();
@@ -97,6 +102,15 @@ export async function GET(request: NextRequest) {
         mapped.itcUtilized = meta.itcUtilized;
         mapped.closingCreditLedger = meta.closingCreditLedger;
         mapped.cashPaid = meta.cashPaid !== undefined ? Number(meta.cashPaid) : undefined;
+      }
+      const workMeta = workMetaByTask.get(t.id);
+      if (workMeta) {
+        mapped.taskType = workMeta.taskType || "STATUTORY";
+        mapped.workType = workMeta.workType || "STATUTORY_FILING";
+        mapped.totalMinutesSpent = Number(workMeta.totalMinutesSpent || 0);
+        mapped.timeLogs = Array.isArray(workMeta.timeLogs) ? workMeta.timeLogs : [];
+        mapped.createdByName = workMeta.createdByName;
+        mapped.createdByRole = workMeta.createdByRole;
       }
       if (t.assigned_to_id && staffNameById.has(t.assigned_to_id)) {
         mapped.assignedTo = staffNameById.get(t.assigned_to_id)!;
@@ -124,9 +138,9 @@ export async function GET(request: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const auth = await authenticateServerRequest(req);
-    if (!auth.isAuthenticated || auth.role !== "PARTNER") {
+    if (!auth.isAuthenticated || !["PARTNER", "ARTICLE", "TEAM"].includes(auth.role || "")) {
       return NextResponse.json(
-        { success: false, error: "Partner access required." },
+        { success: false, error: "Firm staff access required." },
         { status: auth.isAuthenticated ? 403 : 401 }
       );
     }
@@ -161,10 +175,24 @@ export async function POST(req: NextRequest) {
       ? body.category
       : "GST";
 
+    let assignedToId: string | null = null;
+    if (body.assignedStaffId && UUID_REGEX.test(String(body.assignedStaffId))) {
+      assignedToId = body.assignedStaffId;
+    } else if (typeof body.assignedTo === "string" && body.assignedTo.trim()) {
+      const cleanName = body.assignedTo.replace(/\s*\([^)]*\)\s*$/, "").trim();
+      const sRes = await pool.query(
+        "SELECT id FROM public.users WHERE firm_id = $1 AND LOWER(full_name) = LOWER($2) LIMIT 1",
+        [firmId, cleanName]
+      );
+      if (sRes.rows[0]?.id) assignedToId = sRes.rows[0].id;
+    } else if (auth.role !== "PARTNER" && auth.user?.id && UUID_REGEX.test(auth.user.id)) {
+      assignedToId = auth.user.id;
+    }
+
     const ins = await pool.query(
       `INSERT INTO public.compliance_tasks (
-        firm_id, entity_id, category, title, period, due_date, status, priority, penalty_risk, accruing_daily_penalty, missing_docs_list, chase_count
-      ) VALUES ($1, $2, $3::compliance_category, $4, $5, $6, $7::workflow_status, $8::task_priority, $9, $10, $11::jsonb, 0)
+        firm_id, entity_id, category, title, period, due_date, status, priority, penalty_risk, accruing_daily_penalty, missing_docs_list, chase_count, assigned_to_id
+      ) VALUES ($1, $2, $3::compliance_category, $4, $5, $6, $7::workflow_status, $8::task_priority, $9, $10, $11::jsonb, 0, $12)
       RETURNING *`,
       [
         firmId,
@@ -178,12 +206,57 @@ export async function POST(req: NextRequest) {
         Number(body.penaltyRisk) || 0,
         Number(body.accruingDailyPenalty) || 0,
         JSON.stringify(Array.isArray(body.missingDocumentsList) ? body.missingDocumentsList : []),
+        assignedToId,
       ]
     );
 
     const row = ins.rows[0];
     const entityMap = new Map([[entity.id, { name: entity.entity_name, groupId: entity.group_id }]]);
     const newTask = mapTaskRow(row, entityMap);
+    if (assignedToId) {
+      const sNameRes = await pool.query("SELECT full_name FROM public.users WHERE id = $1 LIMIT 1", [assignedToId]);
+      if (sNameRes.rows[0]?.full_name) newTask.assignedTo = sNameRes.rows[0].full_name;
+      newTask.assignedStaffId = assignedToId;
+    }
+
+    const initialMinutes = Math.max(0, Number(body.minutesSpent) || 0);
+    const taskType = body.taskType === "MANUAL" ? "MANUAL" : "STATUTORY";
+    const workType = body.workType || (taskType === "MANUAL" ? "GOVT_VISIT" : "STATUTORY_FILING");
+    const timeLogs =
+      initialMinutes > 0
+        ? [
+            {
+              id: `TLOG-${Date.now()}`,
+              staffName: auth.userName || "Practice Staff",
+              minutes: initialMinutes,
+              loggedAt: new Date().toISOString(),
+              notes: body.timeNotes || "Initial logged duration",
+            },
+          ]
+        : [];
+
+    await upsertWorkspaceRecord({
+      firmId,
+      entityId: entity.id,
+      recordType: "TASK_WORK_META",
+      matchKey: "taskId",
+      matchValue: row.id,
+      payload: {
+        taskId: row.id,
+        taskType,
+        workType,
+        totalMinutesSpent: initialMinutes,
+        timeLogs,
+        createdByName: auth.userName || "Practice Staff",
+        createdByRole: auth.role,
+      },
+    });
+    newTask.taskType = taskType;
+    newTask.workType = workType;
+    newTask.totalMinutesSpent = initialMinutes;
+    newTask.timeLogs = timeLogs;
+    newTask.createdByName = auth.userName || "Practice Staff";
+    newTask.createdByRole = auth.role || undefined;
 
     const cleanGstin = typeof body.gstin === "string" ? body.gstin.trim().toUpperCase() : "";
     if (cleanGstin || body.isNilReturn !== undefined) {
@@ -206,28 +279,34 @@ export async function POST(req: NextRequest) {
     await appendPgAuditLog({
       firmId,
       actorId: auth.user?.id,
-      actorName: auth.userName || "Firm Partner",
-      actorRole: "PARTNER",
+      actorName: auth.userName || "Practice Staff",
+      actorRole: auth.role || "PARTNER",
       entityId: entity.id,
       entityName: entity.entity_name,
       action: "Task Created",
-      details: `Created ${newTask.title} (${newTask.period}) due ${newTask.dueDate}.`,
+      details: `Created ${taskType === "MANUAL" ? `[${workType}] ` : ""}${newTask.title} (${newTask.period}) due ${newTask.dueDate}.`,
       category: "COMPLIANCE",
     });
 
+    const createdByTeam = auth.role !== "PARTNER";
     await upsertWorkspaceRecord({
       firmId,
       entityId: entity.id,
       recordType: "NOTIFICATION",
       payload: {
         id: `NOTIF-TSK-${row.id}`,
-        title: `New Statutory Assignment: ${newTask.title}`,
-        message: `Created for ${entity.entity_name}. Due Date: ${newTask.dueDate}.`,
+        title: createdByTeam
+          ? `Team ${status === "FILED_AND_COMPLETED" ? "Completed" : "Added"} Task: ${newTask.title}`
+          : `CA Assigned Task: ${newTask.title}`,
+        message: createdByTeam
+          ? `${auth.userName || "Team member"} logged ${newTask.title} for ${entity.entity_name}${initialMinutes > 0 ? ` (${initialMinutes} mins)` : ""}.`
+          : `Assigned to ${newTask.assignedTo} for ${entity.entity_name}. Due Date: ${newTask.dueDate}.`,
         category: "COMPLIANCE",
         priority: newTask.priority === "CRITICAL" ? "URGENT" : "NORMAL",
-        recipientRole: "ALL",
+        recipientRole: createdByTeam ? "PARTNER" : "ARTICLE",
+        recipientUserId: !createdByTeam && assignedToId ? assignedToId : undefined,
         recipientEntityId: entity.id,
-        targetTab: "calendar",
+        targetTab: "tasks-matrix",
         isRead: false,
         createdAt: new Date().toISOString(),
       },
@@ -254,7 +333,7 @@ export async function PATCH(req: NextRequest) {
     const {
       taskId, status, officialUdin, chaseCount, arnNumber, assignedStaffId, assignedTo, priority, dueDate,
       filingDate, gstin, challanCin, taxPayableAmount, section50Interest, lateFeeAmount, isNilReturn,
-      outwardTaxBreakdown, rcmTax, itcUtilized, closingCreditLedger, cashPaid,
+      outwardTaxBreakdown, rcmTax, itcUtilized, closingCreditLedger, cashPaid, logMinutes, timeNotes,
     } = body;
 
     if (!taskId || !UUID_REGEX.test(String(taskId))) {
@@ -332,6 +411,42 @@ export async function PATCH(req: NextRequest) {
     );
 
     const updatedRow = upd.rows[0];
+
+    let totalMinutesSpent = 0;
+    let updatedTimeLogs: any[] = [];
+    const existingWorkRecs = await listWorkspaceRecords<any>(firmId, "TASK_WORK_META", cur.entity_id);
+    const prevWork = existingWorkRecs.find((r) => r.payload?.taskId === taskId)?.payload || {};
+    updatedTimeLogs = Array.isArray(prevWork.timeLogs) ? [...prevWork.timeLogs] : [];
+    totalMinutesSpent = Number(prevWork.totalMinutesSpent || 0);
+
+    const addedMinutes = Number(logMinutes || 0);
+    if (addedMinutes > 0) {
+      const entry = {
+        id: `TLOG-${Date.now()}`,
+        staffName: auth.userName || "Practice Staff",
+        minutes: Math.round(addedMinutes),
+        loggedAt: new Date().toISOString(),
+        notes: typeof timeNotes === "string" && timeNotes.trim() ? timeNotes.trim() : undefined,
+      };
+      updatedTimeLogs.push(entry);
+      totalMinutesSpent += Math.round(addedMinutes);
+      await upsertWorkspaceRecord({
+        firmId,
+        entityId: cur.entity_id,
+        recordType: "TASK_WORK_META",
+        matchKey: "taskId",
+        matchValue: taskId,
+        payload: {
+          ...prevWork,
+          taskId,
+          taskType: prevWork.taskType || "STATUTORY",
+          workType: prevWork.workType || "STATUTORY_FILING",
+          totalMinutesSpent,
+          timeLogs: updatedTimeLogs,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    }
 
     if (
       gstin !== undefined ||
@@ -417,6 +532,7 @@ export async function PATCH(req: NextRequest) {
         };
       }
       const wipFy = getIndianFyFromDate(nextFilingDate || new Date());
+      const actualHours = totalMinutesSpent > 0 ? Math.round((totalMinutesSpent / 60) * 100) / 100 : wipDef.hours;
       await pool.query(
         `INSERT INTO public.wip_jobs (
           firm_id, entity_id, task_id, financial_year, service_title, sac_code,
@@ -431,7 +547,7 @@ export async function PATCH(req: NextRequest) {
           cur.title,
           wipDef.sac,
           assignedTo || "Practice Team",
-          wipDef.hours,
+          actualHours,
           wipDef.fee,
         ]
       );
@@ -462,6 +578,47 @@ export async function PATCH(req: NextRequest) {
           actorName: auth.userName || "Practice Autopilot",
         }).catch(() => null);
       }
+
+      if (auth.role !== "PARTNER") {
+        await upsertWorkspaceRecord({
+          firmId,
+          entityId: cur.entity_id,
+          recordType: "NOTIFICATION",
+          payload: {
+            id: `NOTIF-TEAM-DONE-${cur.id}-${Date.now()}`,
+            title: `Task Completed by ${auth.userName || "Team"}: ${cur.title}`,
+            message: `${cur.entity_name} — ${cur.title} marked Completed${totalMinutesSpent > 0 ? ` (${totalMinutesSpent} mins logged)` : ""}.`,
+            category: "COMPLIANCE",
+            priority: "NORMAL",
+            recipientRole: "PARTNER",
+            recipientEntityId: cur.entity_id,
+            targetTab: "tasks-matrix",
+            isRead: false,
+            createdAt: new Date().toISOString(),
+          },
+        });
+      }
+    }
+
+    if (resolvedStaffId && resolvedStaffId !== cur.assigned_to_id) {
+      await upsertWorkspaceRecord({
+        firmId,
+        entityId: cur.entity_id,
+        recordType: "NOTIFICATION",
+        payload: {
+          id: `NOTIF-ASSIGN-${cur.id}-${Date.now()}`,
+          title: `Task Assigned: ${cur.title}`,
+          message: `Assigned to ${assignedTo || "you"} for ${cur.entity_name}. Due Date: ${updatedRow.due_date ? new Date(updatedRow.due_date).toISOString().split("T")[0] : cur.due_date}.`,
+          category: "COMPLIANCE",
+          priority: updatedRow.priority === "CRITICAL" ? "URGENT" : "NORMAL",
+          recipientRole: "ARTICLE",
+          recipientUserId: resolvedStaffId,
+          recipientEntityId: cur.entity_id,
+          targetTab: "tasks-matrix",
+          isRead: false,
+          createdAt: new Date().toISOString(),
+        },
+      });
     }
 
     await appendPgAuditLog({
@@ -479,7 +636,12 @@ export async function PATCH(req: NextRequest) {
     });
 
     const entityMap = new Map([[cur.entity_id, { name: cur.entity_name, groupId: cur.group_id }]]);
-    return NextResponse.json({ success: true, task: mapTaskRow(updatedRow, entityMap), autoDraftedInvoice });
+    const mappedUpdated = mapTaskRow(updatedRow, entityMap);
+    mappedUpdated.taskType = prevWork.taskType || "STATUTORY";
+    mappedUpdated.workType = prevWork.workType || "STATUTORY_FILING";
+    mappedUpdated.totalMinutesSpent = totalMinutesSpent;
+    mappedUpdated.timeLogs = updatedTimeLogs;
+    return NextResponse.json({ success: true, task: mappedUpdated, autoDraftedInvoice });
   } catch (error: any) {
     console.error("PATCH /api/tasks error:", error);
     return NextResponse.json({ success: false, error: error.message || "Failed to update task." }, { status: 500 });

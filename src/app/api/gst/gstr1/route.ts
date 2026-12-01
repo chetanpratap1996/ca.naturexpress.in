@@ -9,7 +9,7 @@ import {
   upsertWorkspaceRecord,
   appendPgAuditLog,
 } from "@/lib/server/pgHelpers";
-import { Gstr1Engine, OutwardSalesInvoice } from "@/lib/gst/gstr1Engine";
+import { Gstr1Engine, Gstr1DocSeriesRow, OutwardSalesInvoice } from "@/lib/gst/gstr1Engine";
 
 export async function GET(req: NextRequest) {
   const { auth, errorResponse } = await enforceApiRole(req, ["PARTNER", "ARTICLE", "TEAM"]);
@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
     const turnoverCr = Number(body.turnoverCr || 0);
     const b2clThresholdInr = Number(body.b2clThresholdInr || 100000);
     const invoices: OutwardSalesInvoice[] = Array.isArray(body.invoices) ? body.invoices : [];
+    const manualDocSeries: Gstr1DocSeriesRow[] = Array.isArray(body.manualDocSeries) ? body.manualDocSeries : [];
 
     if (!clientGstin || !taxPeriod) {
       return NextResponse.json({ success: false, error: "clientGstin and taxPeriod are required." }, { status: 400 });
@@ -72,6 +73,7 @@ export async function POST(req: NextRequest) {
       turnoverCr,
       invoices,
       b2clThresholdInr,
+      manualDocSeries,
     });
 
     const firmId = await resolveFirmUuid(auth);
@@ -87,6 +89,7 @@ export async function POST(req: NextRequest) {
       turnoverCr,
       b2clThresholdInr,
       invoices,
+      manualDocSeries,
       summary,
       totals: summary.totals,
       issuesErrorCount: summary.issues.filter((i) => i.severity === "ERROR").length,

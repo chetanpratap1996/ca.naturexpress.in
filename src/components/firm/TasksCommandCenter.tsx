@@ -18,9 +18,14 @@ import {
   ChevronRight,
   Building2,
   FileCheck2,
-  Check
+  Check,
+  Plus,
+  Play,
+  Square,
+  Timer,
+  X
 } from "lucide-react";
-import { ComplianceTask, ClientEntity, WorkflowStatus } from "@/lib/types";
+import { ComplianceTask, ClientEntity, ComplianceCategory, TaskWorkType, WorkflowStatus } from "@/lib/types";
 import { useClientContext } from "@/lib/context/ClientContext";
 import { openWhatsAppPreset } from "@/lib/whatsapp";
 import { toast } from "@/components/shared/ToastNotification";
@@ -48,6 +53,50 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
   const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
   const [dynamicStaffList, setDynamicStaffList] = useState<{ name: string; tier: number; role: string }[]>([]);
 
+  // Manual Task / Visit Modal
+  const [showAddTaskModal, setShowAddTaskModal] = useState(false);
+  const [isCreatingTask, setIsCreatingTask] = useState(false);
+  const [newTaskForm, setNewTaskForm] = useState({
+    entityId: selectedClient?.id || "",
+    taskType: "MANUAL" as "MANUAL" | "STATUTORY",
+    workType: "GOVT_VISIT" as TaskWorkType,
+    category: "GST" as ComplianceCategory,
+    title: "",
+    period: "Current Period",
+    dueDate: new Date().toISOString().split("T")[0],
+    priority: "HIGH" as "CRITICAL" | "HIGH" | "MEDIUM" | "LOW",
+    assignedTo: "",
+    status: "IN_PREPARATION" as WorkflowStatus,
+    minutesSpent: 0,
+  });
+
+  // Live Task Timer & Manual Time Log
+  const [activeTimer, setActiveTimer] = useState<{ taskId: string; startedAt: number } | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const saved = localStorage.getItem("taxo_active_task_timer");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [timerTick, setTimerTick] = useState<number>(Date.now());
+  const [logTimeTask, setLogTimeTask] = useState<ComplianceTask | null>(null);
+  const [logMinutesInput, setLogMinutesInput] = useState<number>(30);
+  const [logNotesInput, setLogNotesInput] = useState<string>("");
+
+  useEffect(() => {
+    if (!activeTimer) return;
+    const id = setInterval(() => setTimerTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeTimer]);
+
+  useEffect(() => {
+    if (selectedClient?.id && !newTaskForm.entityId) {
+      setNewTaskForm((p) => ({ ...p, entityId: selectedClient.id }));
+    }
+  }, [selectedClient?.id]);
+
   // Load real staff list from API
   useEffect(() => {
     fetch("/api/staff", { credentials: "include" })
@@ -74,6 +123,88 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
   }, []);
 
   const activeStaff = dynamicStaffList;
+
+  const formatMins = (totalMins?: number) => {
+    const m = Math.max(0, Math.round(totalMins || 0));
+    if (m === 0) return "0m";
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return h > 0 ? `${h}h ${rem}m` : `${rem}m`;
+  };
+
+  const handleToggleTimer = async (task: ComplianceTask) => {
+    if (activeTimer && activeTimer.taskId === task.id) {
+      const elapsedMins = Math.max(1, Math.round((Date.now() - activeTimer.startedAt) / 60000));
+      setActiveTimer(null);
+      try {
+        localStorage.removeItem("taxo_active_task_timer");
+      } catch {}
+      try {
+        await onUpdateTask(task.id, { logMinutes: elapsedMins, timeNotes: "Live timer session" } as any);
+        toast.success("Time Logged", `Recorded ${elapsedMins} min(s) for ${task.title}`);
+      } catch {
+        toast.error("Timer Error", "Could not save logged time.");
+      }
+    } else {
+      const next = { taskId: task.id, startedAt: Date.now() };
+      setActiveTimer(next);
+      setTimerTick(Date.now());
+      try {
+        localStorage.setItem("taxo_active_task_timer", JSON.stringify(next));
+      } catch {}
+      toast.info("Timer Started", `Tracking time for ${task.title}`);
+    }
+  };
+
+  const handleSaveManualTime = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!logTimeTask || logMinutesInput <= 0) return;
+    try {
+      await onUpdateTask(logTimeTask.id, {
+        logMinutes: logMinutesInput,
+        timeNotes: logNotesInput.trim() || "Manual time entry",
+      } as any);
+      toast.success("Time Logged", `Added ${logMinutesInput} mins to ${logTimeTask.title}`);
+      setLogTimeTask(null);
+      setLogNotesInput("");
+    } catch {
+      toast.error("Error", "Failed to log time.");
+    }
+  };
+
+  const handleCreateManualTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEntityId = newTaskForm.entityId || selectedClient?.id || clients[0]?.id;
+    if (!targetEntityId || !newTaskForm.title.trim()) {
+      toast.error("Missing Fields", "Please select a client and enter a task title.");
+      return;
+    }
+    setIsCreatingTask(true);
+    try {
+      const res = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          ...newTaskForm,
+          entityId: targetEntityId,
+          title: newTaskForm.title.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Failed to create task");
+      }
+      toast.success("Task Added", `${newTaskForm.title.trim()} created & notification dispatched.`);
+      setShowAddTaskModal(false);
+      setNewTaskForm((p) => ({ ...p, title: "", minutesSpent: 0 }));
+      if (onRefreshData) await onRefreshData();
+    } catch (err: any) {
+      toast.error("Task Creation Failed", err?.message || "Server error");
+    } finally {
+      setIsCreatingTask(false);
+    }
+  };
 
   const handleTriggerAutopilot = async () => {
     setIsAutoAssigning(true);
@@ -219,6 +350,13 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowAddTaskModal(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-red-600 to-btred-logo text-white shadow-xs hover:opacity-95 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Task / Visit</span>
+            </button>
             {onRefreshData && (
               <button
                 onClick={() => onRefreshData()}
@@ -424,6 +562,11 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
                             {t.category}
                           </span>
                           <span className="font-bold text-slate-800 text-xs">{t.title}</span>
+                          {t.taskType === "MANUAL" && (
+                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              {(t.workType || "MANUAL").replace(/_/g, " ")}
+                            </span>
+                          )}
                         </div>
                         <span className="text-[10px] text-slate-400 font-mono mt-0.5 block">{t.period}</span>
                       </td>
@@ -482,9 +625,46 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
                         )}
                       </td>
 
-                      {/* Col 6: Fast Action */}
+                      {/* Col 6: Fast Action & Time Tracker */}
                       <td className="px-4 py-3.5 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTimer(t)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                              activeTimer?.taskId === t.id
+                                ? "bg-red-600 text-white border-red-600 animate-pulse"
+                                : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                            }`}
+                            title={activeTimer?.taskId === t.id ? "Stop Timer & Save Time" : "Start Live Timer"}
+                          >
+                            {activeTimer?.taskId === t.id ? (
+                              <>
+                                <Square className="w-2.5 h-2.5 fill-current" />
+                                <span>
+                                  {Math.floor((timerTick - activeTimer.startedAt) / 60000)}m{" "}
+                                  {String(Math.floor(((timerTick - activeTimer.startedAt) % 60000) / 1000)).padStart(2, "0")}s
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-2.5 h-2.5" />
+                                <span>{formatMins(t.totalMinutesSpent)}</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLogTimeTask(t);
+                              setLogMinutesInput(30);
+                              setLogNotesInput("");
+                            }}
+                            className="p-1 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200"
+                            title="Log Manual Time"
+                          >
+                            <Timer className="w-3 h-3" />
+                          </button>
                           {isFiled ? (
                             <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-xl">
                               Done
@@ -584,6 +764,221 @@ export const TasksCommandCenter: React.FC<TasksCommandCenterProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Add Manual Task / Field Visit Modal */}
+      {showAddTaskModal && (
+        <div className="fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">
+          <div
+            onClick={() => setShowAddTaskModal(false)}
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+          />
+          <form
+            onSubmit={handleCreateManualTask}
+            className="relative bg-white rounded-3xl shadow-2xl border border-slate-200 p-6 max-w-lg w-full z-10 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-black text-sm text-slate-900">Add Task / Govt Office Visit</h3>
+                <p className="text-[11px] text-slate-500">CA or team can log visits, drafting, follow-ups, or statutory tasks</p>
+              </div>
+              <button type="button" onClick={() => setShowAddTaskModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Client Entity</label>
+                <select
+                  value={newTaskForm.entityId || selectedClient?.id || clients[0]?.id || ""}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, entityId: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                >
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Task Nature</label>
+                <select
+                  value={newTaskForm.workType}
+                  onChange={(e) => {
+                    const wt = e.target.value as TaskWorkType;
+                    setNewTaskForm((p) => ({
+                      ...p,
+                      workType: wt,
+                      taskType: wt === "STATUTORY_FILING" ? "STATUTORY" : "MANUAL",
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="GOVT_VISIT">Govt Office / Dept Visit</option>
+                  <option value="CLIENT_VISIT">Client Site Visit</option>
+                  <option value="DRAFTING_NOTICE">Notice / Reply Drafting</option>
+                  <option value="FOLLOW_UP">Client / Bank Follow-up</option>
+                  <option value="STATUTORY_FILING">Statutory Filing</option>
+                  <option value="OTHER">Other Manual Work</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Department / Category</label>
+                <select
+                  value={newTaskForm.category}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, category: e.target.value as ComplianceCategory }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="GST">GST</option>
+                  <option value="INCOME_TAX">Income Tax</option>
+                  <option value="TAX_AUDIT">Tax Audit</option>
+                  <option value="TDS">TDS</option>
+                  <option value="ROC_MCA">ROC / MCA</option>
+                  <option value="TRANSFER_PRICING">Transfer Pricing</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Task Title</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. GST Ward Office Visit for Registration Physical Verification"
+                  value={newTaskForm.title}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, title: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Assign To Staff</label>
+                <select
+                  value={newTaskForm.assignedTo}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, assignedTo: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                >
+                  <option value="">Auto / Self</option>
+                  {activeStaff.map((s) => (
+                    <option key={s.name} value={s.name}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Status</label>
+                <select
+                  value={newTaskForm.status}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, status: e.target.value as WorkflowStatus }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                >
+                  <option value="IN_PREPARATION">In Progress</option>
+                  <option value="DOCUMENTS_AWAITED">Pending / Docs Awaited</option>
+                  <option value="MANAGER_REVIEW">Ready for CA Review</option>
+                  <option value="FILED_AND_COMPLETED">Completed</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Due Date</label>
+                <input
+                  type="date"
+                  value={newTaskForm.dueDate}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, dueDate: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Time Spent (Minutes, optional)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newTaskForm.minutesSpent || ""}
+                  onChange={(e) => setNewTaskForm((p) => ({ ...p, minutesSpent: Math.max(0, Number(e.target.value) || 0) }))}
+                  placeholder="e.g. 90"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddTaskModal(false)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isCreatingTask}
+                className="px-4 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-red-600 to-btred-logo text-white shadow-xs disabled:opacity-50"
+              >
+                {isCreatingTask ? "Saving..." : "Save & Notify"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manual Time Log Modal */}
+      {logTimeTask && (
+        <div className="fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">
+          <div onClick={() => setLogTimeTask(null)} className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs" />
+          <form
+            onSubmit={handleSaveManualTime}
+            className="relative bg-white rounded-3xl shadow-2xl border border-slate-200 p-6 max-w-sm w-full z-10 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-black text-sm text-slate-900">Log Time Spent</h3>
+                <p className="text-[11px] text-slate-500 truncate max-w-[240px]">{logTimeTask.title}</p>
+              </div>
+              <button type="button" onClick={() => setLogTimeTask(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="bg-slate-50 rounded-xl p-2.5 flex justify-between">
+                <span className="text-slate-500">Total Logged So Far:</span>
+                <span className="font-mono font-bold text-slate-900">{formatMins(logTimeTask.totalMinutesSpent)}</span>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Add Minutes</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={logMinutesInput}
+                  onChange={(e) => setLogMinutesInput(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Work Notes (optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Visited GST officer, submitted reply"
+                  value={logNotesInput}
+                  onChange={(e) => setLogNotesInput(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="pt-1 flex justify-end gap-2">
+              <button type="button" onClick={() => setLogTimeTask(null)} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-1.5 rounded-xl text-xs font-black bg-slate-900 text-white">
+                Save Time
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

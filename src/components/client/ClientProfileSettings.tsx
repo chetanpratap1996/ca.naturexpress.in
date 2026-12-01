@@ -49,6 +49,13 @@ const PORTAL_METADATA: Record<PortalType, { label: string; bg: string; text: str
     border: "border-amber-200",
     defaultUrl: "https://services.gst.gov.in/services/login",
   },
+  GST_DEDUCTOR: {
+    label: "GST Deductor (GSTR-7)",
+    bg: "bg-orange-50",
+    text: "text-orange-800",
+    border: "border-orange-200",
+    defaultUrl: "https://services.gst.gov.in/services/login",
+  },
   INCOME_TAX: {
     label: "Income Tax (ITR)",
     bg: "bg-blue-50",
@@ -842,6 +849,7 @@ export const ClientProfileSettings: React.FC<ClientProfileSettingsProps> = ({
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none"
                 >
                   <option value="GST">GST Common Portal</option>
+                  <option value="GST_DEDUCTOR">GST Deductor (GSTR-7 / Scrap)</option>
                   <option value="INCOME_TAX">Income Tax e-Filing (ITR)</option>
                   <option value="MCA_V3">MCA V3 Corporate</option>
                   <option value="TRACES">TRACES (TDS CPC)</option>

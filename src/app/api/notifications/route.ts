@@ -29,7 +29,13 @@ export async function GET(req: NextRequest) {
       );
     } else if (auth.role === "ARTICLE" || auth.role === "TEAM") {
       notifications = notifications.filter(
-        (n) => n.recipientRole === "ALL" || n.recipientRole === "ARTICLE"
+        (n) =>
+          (n.recipientRole === "ALL" || n.recipientRole === "ARTICLE") &&
+          (!n.recipientUserId || n.recipientUserId === auth.user?.id)
+      );
+    } else if (auth.role === "PARTNER") {
+      notifications = notifications.filter(
+        (n) => n.recipientRole === "ALL" || n.recipientRole === "PARTNER"
       );
     }
 
